@@ -61,7 +61,7 @@ A sample skill file for Claude Code lives at [`docs/SKILL.md`](docs/SKILL.md). C
 | `pixelkasten caption <path>` | Run VLM on one asset; cache result in the record | One record |
 | `pixelkasten similar <path> [--k N]` | k-NN over the library's embeddings | Stdout (JSON) |
 | `pixelkasten cluster [paths…]` | HDBSCAN over a scoped slice | Stdout (JSON) |
-| `pixelkasten propose <path> <album>` | Record `proposed_album` on the file and group siblings | Records |
+| `pixelkasten propose [paths…] --album <name>` | Put files and their group siblings into one album | Records |
 | `pixelkasten check <library>` | Report proposal conflicts and invalid album names; does not validate dates | Stdout (JSON) |
 | `pixelkasten export <library> --to <dst>` | Export the working library to an organized layout | Files at dst |
 

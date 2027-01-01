@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from pixelkasten.stores.record.types import Record
+from pixelkasten.stores.record.types import Album, Record
 
 
 @dataclass
@@ -37,7 +37,7 @@ class Group:
     # the member files, each paired with its record
     entries: list[ExportEntry]
 
-    def target_album(self) -> str | None:
+    def target_album(self) -> Album | None:
         """proposed_album wins; otherwise the import-time album; otherwise None."""
         proposed = next(
             (e.record.proposed_album for e in self.entries if e.record.proposed_album), None

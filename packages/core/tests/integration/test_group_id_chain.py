@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 
 from helpers import make_options, noop_progress
-from pixelkasten.configuration import ExportOptions
+from pixelkasten.configuration import ExportOptions, ProposeOptions
 from pixelkasten.commands.ingest import ingest
 from pixelkasten.commands.export import export as run_export
 from pixelkasten.commands.propose import propose
@@ -122,7 +122,7 @@ class TestSameExtensionGroupChain:
         assert shared_group_id
 
         # 2. propose on one member -> both records get proposed_album
-        propose(str(lib / media[0]), "Paris weekend")
+        propose([str(lib / media[0])], str(lib), ProposeOptions(album="Paris weekend"))
         records_after = [_read_record(lib, name) for name in media]
 
         # Verify propagation: both members carry the same proposed_album

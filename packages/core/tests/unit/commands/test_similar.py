@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 
 import numpy as np
 import pytest
@@ -44,6 +45,13 @@ class TestResolveLibrary:
     def test_raises_when_no_library_found(self, tmp_path):
         with pytest.raises(RuntimeError, match="No .pixelkasten/"):
             records_dir_home(str(tmp_path))
+
+    def test_error_shows_the_full_path_when_no_library_found(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+
+        # File names without a folder share an empty path, so the message must show the full one
+        with pytest.raises(RuntimeError, match=re.escape(str(tmp_path))):
+            records_dir_home("")
 
 
 class TestSimilarInLibrary:

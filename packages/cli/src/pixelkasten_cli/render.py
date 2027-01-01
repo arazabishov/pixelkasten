@@ -38,6 +38,7 @@ from pixelkasten.commands.enrich import Enrich
 from pixelkasten.commands.export import Export
 from pixelkasten.commands.ingest import Ingest
 from pixelkasten.configuration import ExportOptions, IngestOptions
+from pixelkasten.stores.record import Album
 from pixelkasten.handlers import is_image, is_video
 from pixelkasten.commands.ingest.types import ApplyResult, DedupeResult, IngestEntry
 from pixelkasten.types import Status
@@ -160,10 +161,13 @@ def render_export(console: Console, result: Export, options: ExportOptions) -> N
     console.print(f"{label} {len(operations)} file(s) to {result.destination}.")
 
 
-def render_propose(console: Console, paths: list[str], album: str | None) -> None:
-    """One-line confirmation of how many records were updated and to what value."""
-    action = "cleared proposed_album on" if album is None else f"set proposed_album={album!r} on"
-    typer.echo(f"{action} {len(paths)} file(s)")
+def render_propose(console: Console, album: Album | None, paths: list[str]) -> None:
+    """One-line confirmation of the album that the files are in now."""
+    if album is None:
+        typer.echo(f"cleared proposed_album on {len(paths)} file(s)")
+        return
+
+    typer.echo(f"set proposed_album={album.name!r} (ID {album.id}) on {len(paths)} file(s)")
 
 
 def render_check(console: Console, report: dict) -> None:

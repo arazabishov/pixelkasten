@@ -25,6 +25,7 @@ from pixelkasten.commands.ingest.types import (
     SidecarMatch,
     Source,
 )
+from pixelkasten.stores.record.types import Album
 from pixelkasten.types import Status
 from pixelkasten.commands.ingest.stages.emit import emit
 
@@ -46,7 +47,7 @@ def _entry(
     write_tags=None,
     metadata_status=Status.PROCESSED,
     source_type="loose",
-    source_name=None,
+    source_album=None,
     sidecar_path=None,
     dedupe_result=DedupeResult.KEEP,
 ):
@@ -63,7 +64,7 @@ def _entry(
         metadata = Metadata(status=Status.SKIPPED, error="unsupported")
     return IngestEntry(
         media_path=media_path,
-        source=Source(type=source_type, name=source_name),
+        source=Source(type=source_type, album=source_album),
         dedupe=Dedupe(status=Status.PROCESSED, result=dedupe_result, hash="abc"),
         metadata=metadata,
         sidecar=SidecarMatch(path=sidecar_path, confidence=3) if sidecar_path else None,
@@ -134,7 +135,7 @@ class TestEmit:
             assert UUID_HEX.match(file_id), name
 
     @patch("pixelkasten.commands.ingest.stages.emit.write_metadata")
-    def test_writes_record_with_four_fields_including_group_id(self, mock_write_metadata, tmp_path):
+    def test_writes_record_with_album_and_group_ids(self, mock_write_metadata, tmp_path):
         dest = str(tmp_path / "dest")
         src = _make_source_file(tmp_path, "photo.heic")
         manifest = [
@@ -144,7 +145,7 @@ class TestEmit:
                 dates=["2024-06-01T14:30:22"],
                 geo=Geo(latitude=52.52, longitude=13.40, altitude=34.0),
                 source_type="album",
-                source_name="Wedding 2019",
+                source_album=Album(id="alb-abc", name="Wedding 2019"),
             )
         ]
 
@@ -153,10 +154,11 @@ class TestEmit:
         final_name = os.path.basename(_target_path(manifest[0]))
         data = _read_record(dest, final_name)
 
-        # All four record fields are present, including group_id
+        # All import-time fields are present, including both IDs
         assert data["dates"] == ["2024-06-01T14:30:22"]
         assert data["geo"] == {"latitude": 52.52, "longitude": 13.40, "altitude": 34.0}
         assert data["album"] == "Wedding 2019"
+        assert data["album_id"] == "alb-abc"
         assert data["group_id"] == "grp-abc"
 
     @patch("pixelkasten.commands.ingest.stages.emit.write_metadata")

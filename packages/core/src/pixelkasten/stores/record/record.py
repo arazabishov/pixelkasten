@@ -42,10 +42,7 @@ def records_dir_home(asset_path: str) -> str:
             return current
         parent = os.path.dirname(current)
         if parent == current:
-            raise RuntimeError(
-                f"No {RECORDS_DIR}/ found at or above {asset_path}; "
-                "pass --library explicitly if the file is outside any working library."
-            )
+            raise RuntimeError(f"No {RECORDS_DIR}/ found at or above {os.path.abspath(asset_path)}")
         current = parent
 
 

@@ -8,8 +8,8 @@ Per keeper entry:
      collisions inside a working library are impossible by construction.
   2. Copy the source file to <dst>/<filename>.
   3. If write_tags is non-empty, apply them via exiftool on the copy.
-  4. Write a record to <dst>/.pixelkasten/<filename>.pk.json with four
-     fields: dates, geo, album, group_id.
+  4. Write a record to <dst>/.pixelkasten/<filename>.pk.json with five
+     fields: dates, geo, album, album_id, group_id.
 
 Unsupported formats (reconcile marked them SKIPPED) are not emitted. The
 working library only contains files the pipeline can reason about.
@@ -91,7 +91,7 @@ def _emit_entry(entry: IngestEntry, destination: str) -> Apply:
 
 
 def _build_record(path: str, entry: IngestEntry) -> Record:
-    """Four-field record: dates, geo, album, group_id."""
+    """Five-field record: dates, geo, album, album_id, group_id."""
     dates = list(entry.metadata.dates) if entry.metadata else []
 
     geo = None
@@ -103,6 +103,6 @@ def _build_record(path: str, entry: IngestEntry) -> Record:
             "altitude": g.altitude,
         }
 
-    album = entry.source.name if entry.source.type == "album" else None
+    album = entry.source.album
 
     return Record(path=path, dates=dates, geo=geo, album=album, group_id=entry.group_id)

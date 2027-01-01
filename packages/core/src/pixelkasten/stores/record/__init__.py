@@ -5,9 +5,10 @@ from pixelkasten.stores.record.record import (
     records_dir_home,
     write_record,
 )
-from pixelkasten.stores.record.types import Record
+from pixelkasten.stores.record.types import Album, Record
 
 __all__ = [
+    "Album",
     "Record",
     "read_record",
     "write_record",

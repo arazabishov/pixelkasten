@@ -55,7 +55,7 @@ A simple `core/` and `cli/` directory split inside one package would not be enou
 
 ```
 packages/core/src/pixelkasten/
-  configuration.py    # IngestOptions, EnrichOptions, ExportOptions + RECORDS_DIR / RECORD_SUFFIX / EMBEDDINGS_* constants
+  configuration.py    # IngestOptions, EnrichOptions, ExportOptions, ProposeOptions + RECORDS_DIR / RECORD_SUFFIX / EMBEDDINGS_* constants
   types.py            # Status enum — types shared across command pipelines
   handlers/           # format-specific metadata handlers (EXIF, QuickTime, shared)
   commands/           # user-facing operations
@@ -71,7 +71,7 @@ packages/core/src/pixelkasten/
   stores/             # disk I/O for the working library's artifacts (its model + persistence)
     record/           # the per-asset .pk.json record
       record.py       # read_record / write_record + path helpers (records_dir, record_path, records_dir_home)
-      types.py        # Record model
+      types.py        # Record + Album models
     library/          # working-library walk shared by enrich + export
       library.py      # read_library (the walk)
       types.py        # Library / LibraryEntry
@@ -93,7 +93,7 @@ scan → link → dedupe → reconcile → group → emit
 ```
 
 - `scan` walks the source and partitions files into media, metadata (Takeout sidecars), and album marker files.
-- `link` matches each media file to its Google Takeout sidecar (Takeout mode only). Archive mode short-circuits the matching but still populates `source`: files in subfolders become `Source(type="album", name=<parent folder name>)`, files at the source root stay `Source(type="loose")`. Folder names propagate as album hints for the agent and the export.
+- `link` matches each media file to its Google Takeout sidecar (Takeout mode only). Archive mode short-circuits the matching but still populates `source`: files in subfolders become `Source(type="album", album=<parent folder>)`, files at the source root stay `Source(type="loose")`. Folder names propagate as album hints for the agent and the export. Each album folder gets its own album ID, so two folders with the same name stay two albums. In Takeout mode, the ID comes from the folder name alone, because a large Takeout comes in parts and each part repeats the album folder.
 - `dedupe` hashes files and keeps unique files. In both modes, an identical-content group containing both `album` and `loose` entries retains every copy of the type selected by `--prefer` (default: `album`) and omits the other type from the working library. Uniform all-album or all-loose groups retain every copy, preserving cross-album / cross-folder organization and also retaining identical loose files at an archive's source root. `DedupeResult.DELETE` means omission from the output, never deletion of a source file. `--skip-dedupe` bypasses this filtering.
 - `reconcile` reads disk EXIF, compares with sidecar data (when present), and queues `write_tags` for any metadata missing from disk. Always runs.
 - `group` assigns a `group_id` (uuid4 hex) to each keeper so downstream commands (`propose`, `export`) can fan out album decisions across one logical asset's files. Takeout mode buckets by shared sidecar — Live Photo image+video, edited variants, and Motion Photos all share a sidecar in Takeout. Archive mode buckets by `(directory, stem)` where `stem` is the literal `basename-without-extension`; Live Photo image+video and RAW+JPEG captures group via shared stem. Edit pairs aren't recognized in archive mode — filename conventions like `-edited` don't generalize across sources. Use `--from-takeout` for Takeout content to get edit pairing via sidecars.
@@ -125,13 +125,14 @@ Filenames are independent uuid4 hex strings — even members of the same logical
 
 The record grows across the lifecycle. Each command writes specific fields; downstream commands consume them.
 
-At **import** time, every `.pk.json` carries exactly four fields:
+At **import** time, every `.pk.json` carries exactly five fields:
 
 ```json
 {
   "dates": ["2024-06-01T14:30:22"],
   "geo": {"latitude": 52.52, "longitude": 13.40, "altitude": 34.0},
   "album": "Wedding 2019",
+  "album_id": "9f1c7de2a4b85f0c8e3d6a7b1c2d3e4f",
   "group_id": "3f2a1b8cdef01234567890abcdef0123"
 }
 ```
@@ -139,6 +140,7 @@ At **import** time, every `.pk.json` carries exactly four fields:
 - `dates`: ordered ISO-format dates from `entry.metadata.dates`; `dates[0]` is used for export naming. Reconcile collects native EXIF/QuickTime metadata dates and filesystem creation/modification fallbacks, and prepends the Takeout sidecar timestamp when the native primary timestamp is missing. Filesystem dates are not confirmed capture dates. Import can emit `[]` when no usable date is available; `Record.first_date()` makes export fail on an empty list.
 - `geo`: object or `null`.
 - `album`: source-folder name for Takeout album entries or the immediate parent folder name for nested archive files; `null` for loose entries, including root-level archive files.
+- `album_id`: hex ID shared by all files of one album; `null` for loose entries. Two albums can have the same name, so `export` groups by the ID. Libraries from before album IDs have only the name, and there the name is the ID.
 - `group_id`: uuid4 hex shared by all members of one logical asset (Live Photo image + video, edited variant). `propose` and `export` use this to find siblings of a given file.
 
 Subsequent commands add fields without modifying the originals:
@@ -147,7 +149,8 @@ Subsequent commands add fields without modifying the originals:
 |---|---|---|
 | `location` | `enrich` (reverse geocode) | `{"city": "Berlin", "region": "Berlin", "country": "DE"}` or `null` |
 | `caption` | `caption` (VLM) | one short string, or absent |
-| `proposed_album` | `propose` | string the agent chose, or absent |
+| `proposed_album` | `propose` | name of the album the agent chose, or absent |
+| `proposed_album_id` | `propose` | hex ID shared by all files of that album, or absent |
 
 Fields can be absent. Consumers should tolerate missing keys (use `jq`'s `// empty` or `// null`).
 
@@ -161,7 +164,7 @@ Beyond `import`, the CLI exposes a small set of commands that the agent (or a hu
 | `pixelkasten caption <path>` | On-demand VLM caption for one asset. Cached in the record; `--force` to re-caption. | One `.pk.json` record |
 | `pixelkasten similar <path> [--k N]` | k-NN over `embeddings.npy` by cosine. | Stdout (JSON) |
 | `pixelkasten cluster [paths…]` | HDBSCAN over a scoped slice of embeddings. Reads paths from args or stdin. | Stdout (JSON) |
-| `pixelkasten propose <path> <album>` / `--clear` | Write `proposed_album` to the file's record and to every group sibling. | Records |
+| `pixelkasten propose [paths…] --album <name>` / `--id <ID>` / `--clear` | Put files and their group siblings into one album. One call is one album, so pass all its files together. `--album` stops when another album has the name: use `--id` to add to that album, or `--new` to make another one. Reads paths from args or stdin. | Records |
 | `pixelkasten check <library>` | Report `proposed_album` conflicts (group members disagreeing) and invalid album names as JSON; exits non-zero when any are found. It does not validate dates or guarantee that `export` will succeed. | Stdout (JSON) |
 | `pixelkasten export <library> --to <dst>` | Export the working library to an organized photo library. Reads records, resolves albums by fallback chain (`proposed_album → album → date-driven year folder`), copies into year/album folders. | Files at `<dst>` |
 
@@ -180,6 +183,8 @@ Beyond `import`, the CLI exposes a small set of commands that the agent (or a hu
 ```
 
 Every successfully exported file lands in a `<YYYY>/` year folder; `export` requires each paired record's `dates[0]` to be parseable. Import can emit `dates: []`, and `Record.first_date()` raises during planning for those records, before any export copies are written. There is no undated-root fallback.
+
+Every album gets its own folder, also when two albums have the same name. The one exception is two albums with the same name and the same first day: they share a folder.
 
 The export is regenerable from the working library + record decisions. The working library is never modified by `export`.
 
@@ -312,7 +317,7 @@ One pattern, one place. **All terminal rendering lives in `packages/cli/src/pixe
 commands/<x>.py → return value → cli.py → render_<x>() in render.py → console
 ```
 
-Each multi-stage command (`ingest`, `enrich`, `export`) threads a single state object through its stages and returns it directly — `Ingest`, `Enrich`, and `Export`, each in its command's `types.py`. There is no separate result type: the end-of-run state *is* what the renderer consumes, so per-asset data and run output live on one object and counts are derived at render time (never stored as counters). Trivial returns (a string for `caption`, a list of paths for `propose`) stay primitive. Don't invent a new dataclass for two scalars.
+Each multi-stage command (`ingest`, `enrich`, `export`) threads a single state object through its stages and returns it directly — `Ingest`, `Enrich`, and `Export`, each in its command's `types.py`. There is no separate result type: the end-of-run state *is* what the renderer consumes, so per-asset data and run output live on one object and counts are derived at render time (never stored as counters). Trivial returns (a string for `caption`, an `Album` for `propose`) stay as they are. Don't invent a new dataclass for two scalars.
 
 **State objects don't duplicate option fields.** If a renderer needs an option's value (e.g. `dry_run`), it takes the `options` object as an extra renderer argument. That keeps the state focused on what the run actually *produced* and avoids the ambiguity of two sources of truth for the same field.
 

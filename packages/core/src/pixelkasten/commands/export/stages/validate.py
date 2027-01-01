@@ -26,7 +26,7 @@ def _reject_proposal_conflicts(groups: list[Group]) -> None:
     surfaces these for the agent first; this is the stop if one slips through.
     """
     proposals_by_group: dict[str, set[str]] = {
-        group.id: {e.record.proposed_album for e in group.entries if e.record.proposed_album}
+        group.id: {e.record.proposed_album.name for e in group.entries if e.record.proposed_album}
         for group in groups
     }
 
@@ -43,8 +43,8 @@ def _reject_invalid_album_names(groups: list[Group]) -> None:
     invalid: set[str] = set()
     for group in groups:
         album = group.target_album()
-        if album and not check_album_name(album):
-            invalid.add(album)
+        if album and not check_album_name(album.name):
+            invalid.add(album.name)
 
     if not invalid:
         return

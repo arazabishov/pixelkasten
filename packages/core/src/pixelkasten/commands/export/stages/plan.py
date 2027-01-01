@@ -5,6 +5,7 @@ from datetime import datetime
 from itertools import count
 
 from pixelkasten.commands.export.types import Export, Group
+from pixelkasten.stores.record.types import Album
 
 
 def plan(state: Export) -> None:
@@ -34,7 +35,7 @@ def plan(state: Export) -> None:
                 # Folder uses the album-wide earliest date so all its groups collapse
                 # into one folder; the filename uses the file's own date.
                 folder_date = album_min_dates[album]
-                folder = f"{folder_date.year}/{folder_date.strftime('%Y%m%d')}-{album}"
+                folder = f"{folder_date.year}/{folder_date.strftime('%Y%m%d')}-{album.name}"
 
                 target = os.path.join(folder, name)
             else:
@@ -44,13 +45,13 @@ def plan(state: Export) -> None:
             used_paths.add(entry.target)
 
 
-def _compute_album_min_dates(groups: list[Group]) -> dict[str, datetime]:
+def _compute_album_min_dates(groups: list[Group]) -> dict[Album, datetime]:
     """For each target album, the earliest date across every group in it.
 
     Precomputed before any path is assigned because the folder date spans groups:
     all groups in one album collapse into a single folder named by that earliest date.
     """
-    out: dict[str, datetime] = {}
+    out: dict[Album, datetime] = {}
     for group in groups:
         album = group.target_album()
         if album:

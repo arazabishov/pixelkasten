@@ -55,6 +55,20 @@ class ExportOptions:
 
 
 @dataclass
+class ProposeOptions:
+    """Without a name and an ID, the files lose their proposed album."""
+
+    # name of the new album to put the files in
+    album: str | None = None
+
+    # ID of the existing album to add the files to
+    album_id: str | None = None
+
+    # make a new album even when another one has the name
+    new: bool = False
+
+
+@dataclass
 class EnrichOptions:
     # path to the working library (contains .pixelkasten/)
     library: str

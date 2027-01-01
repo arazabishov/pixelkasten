@@ -33,7 +33,7 @@ def check(library: str) -> dict:
     proposals_by_group: dict[str, set[str]] = {}
     for group_id, group in records_by_group.items():
         proposals_by_group[group_id] = {
-            record.proposed_album for record in group if record.proposed_album
+            record.proposed_album.name for record in group if record.proposed_album
         }
 
     conflicts = check_album_conflicts(proposals_by_group)
@@ -65,5 +65,5 @@ def _target_album_names(proposals: set[str], group: list[Record]) -> set[str]:
     if proposals:
         return proposals
 
-    album = next((record.album for record in group if record.album), None)
+    album = next((record.album.name for record in group if record.album), None)
     return {album} if album else set()

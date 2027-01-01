@@ -104,3 +104,34 @@ class TestFullArchivePipeline:
         assert any(
             f.startswith(year_dir) and os.path.dirname(f).endswith("-Wedding") for f in files
         )
+
+    def test_yearly_album_stays_in_one_folder_over_new_year(self, tmp_path):
+        source = tmp_path / "source"
+        lib = tmp_path / "lib"
+        export = tmp_path / "export"
+        lib.mkdir()
+
+        # Two holidays with the same folder name; the first one goes into January
+        holiday_2025 = source / "2025" / "Christmas"
+        holiday_2026 = source / "2026" / "Christmas"
+        holiday_2025.mkdir(parents=True)
+        holiday_2026.mkdir(parents=True)
+
+        shutil.copy2(FIXTURES_DIR / "2025-12-24.jpg", holiday_2025)
+        shutil.copy2(FIXTURES_DIR / "2026-01-02.jpg", holiday_2025)
+        shutil.copy2(FIXTURES_DIR / "2026-12-24.jpg", holiday_2026)
+
+        ingest(
+            make_options(source=str(source), destination=str(lib), mode="archive"),
+            progress=noop_progress,
+        )
+
+        run_export(str(lib), str(export), ExportOptions())
+
+        # Each holiday gets one folder, dated by its first photo, so January 2026
+        # stays with Christmas 2025 and does not mix with Christmas 2026
+        assert _listing(str(export)) == [
+            os.path.join("2025", "20251224-Christmas", "20251224-180000.jpg"),
+            os.path.join("2025", "20251224-Christmas", "20260102-120000.jpg"),
+            os.path.join("2026", "20261224-Christmas", "20261224-180000.jpg"),
+        ]

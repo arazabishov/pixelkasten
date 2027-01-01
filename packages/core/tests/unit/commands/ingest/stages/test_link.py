@@ -130,7 +130,7 @@ class TestMetadataNormalizationAndMatching:
 
 class TestArchiveSourceFromFolderStructure:
     """Pin the new contract: archive mode propagates each file's parent
-    folder name as ``source.name``. Files directly at the source root stay
+    folder as ``source.album``. Files directly at the source root stay
     ``loose``; files in subfolders become ``album`` entries named after
     their immediate parent directory."""
 
@@ -146,7 +146,7 @@ class TestArchiveSourceFromFolderStructure:
 
         # Root-level files have no folder-as-album context
         assert entry.source.type == "loose"
-        assert entry.source.name is None
+        assert entry.source.album is None
 
     def test_file_in_subfolder_becomes_album_named_for_parent(self):
         raw = {
@@ -160,7 +160,7 @@ class TestArchiveSourceFromFolderStructure:
 
         # Parent folder name becomes the album hint
         assert entry.source.type == "album"
-        assert entry.source.name == "Wedding"
+        assert entry.source.album.name == "Wedding"
 
     def test_nested_folder_uses_immediate_parent_basename(self):
         # /archive/Wedding/Day1/photo.jpg → album="Day1", not "Wedding/Day1"
@@ -177,7 +177,7 @@ class TestArchiveSourceFromFolderStructure:
         # Immediate parent only — power users with deep hierarchies can
         # reorganize via `propose`
         assert entry.source.type == "album"
-        assert entry.source.name == "Day1"
+        assert entry.source.album.name == "Day1"
 
     def test_source_root_with_trailing_slash_still_recognizes_root_files(self):
         # The source path may arrive with a trailing slash from typer's
@@ -192,6 +192,44 @@ class TestArchiveSourceFromFolderStructure:
 
         entry = m["/archive/photo.jpg"]
         assert entry.source.type == "loose"
+
+
+class TestAlbumIds:
+    """Two albums can share a name, so export tells them apart by ID."""
+
+    def test_archive_folders_with_the_same_name_are_different_albums(self):
+        raw = {
+            "files_media": [
+                "/archive/2025/Christmas/a.jpg",
+                "/archive/2025/Christmas/b.jpg",
+                "/archive/2026/Christmas/c.jpg",
+            ],
+            "files_metadata": [],
+            "files_metadata_albums": [],
+        }
+        m, _ = _link_and_map(raw, mode="archive", source="/archive")
+        first, second, other = (m[path].source.album for path in raw["files_media"])
+
+        # Photos from one folder belong to one album
+        assert first == second
+
+        # A folder with the same name somewhere else is another album
+        assert other.name == first.name
+        assert other.id != first.id
+
+    def test_takeout_album_in_two_parts_is_one_album(self):
+        # A large Takeout comes in parts, and each part repeats the album folder
+        folders = ["/src/Takeout/Wedding", "/src/Takeout 2/Wedding"]
+        raw = {
+            "files_media": [f"{folder}/photo.jpg" for folder in folders],
+            "files_metadata": [],
+            "files_metadata_albums": [f"{folder}/metadata.json" for folder in folders],
+        }
+        m, _ = _link_and_map(raw)
+        first, second = (m[path].source.album for path in raw["files_media"])
+
+        # Both parts carry the same album
+        assert first == second
 
 
 class TestExactMatching:
@@ -486,9 +524,9 @@ class TestAlbumSourceDetection:
     def test_identifies_album_sources(self):
         m, _ = _link_and_map(self.RAW)
         assert m["/tmp/My Album/IMG_0076.PNG"].source.type == "album"
-        assert m["/tmp/My Album/IMG_0076.PNG"].source.name == "My Album"
+        assert m["/tmp/My Album/IMG_0076.PNG"].source.album.name == "My Album"
         assert m["/tmp/Vacation 2024/photo.jpg"].source.type == "album"
-        assert m["/tmp/Vacation 2024/photo.jpg"].source.name == "Vacation 2024"
+        assert m["/tmp/Vacation 2024/photo.jpg"].source.album.name == "Vacation 2024"
 
     def test_identifies_loose_files(self):
         m, _ = _link_and_map(self.RAW)

@@ -238,36 +238,55 @@ def check(
 
 @app.command()
 def propose(
-    path: Path = typer.Argument(
-        ...,
-        help="Media file inside a working library. Group siblings update together.",
-        exists=True,
-        dir_okay=False,
-        resolve_path=True,
-    ),
-    album: str | None = typer.Argument(
+    paths: list[str] = typer.Argument(
         None,
-        help="Album name to record. Omit when using --clear.",
+        help="Files of one album. If omitted (or '-'), read newline-separated paths from stdin.",
+    ),
+    album: str | None = typer.Option(
+        None,
+        "--album",
+        help="Put the files into a new album with this name.",
+    ),
+    album_id: str | None = typer.Option(
+        None,
+        "--id",
+        help="Add the files to the existing album with this ID.",
+    ),
+    new: bool = typer.Option(
+        False,
+        "--new",
+        help="With --album: make a new album even when another one has the name.",
     ),
     clear: bool = typer.Option(
         False,
         "--clear",
-        help="Remove proposed_album from the file and its group siblings.",
+        help="Remove proposed_album from the files and their group siblings.",
     ),
 ):
-    """Set proposed_album on the file's record and all group siblings."""
-    if clear and album is not None:
-        console.print("[red]--clear and an album name are mutually exclusive[/red]")
-        raise typer.Exit(code=1)
-    if not clear and not album:
-        console.print("[red]Pass an album name or --clear[/red]")
+    """Put files and their group siblings into one album."""
+    if [album is not None, album_id is not None, clear].count(True) != 1:
+        console.print("[red]Pass one of --album, --id or --clear[/red]")
         raise typer.Exit(code=1)
 
+    resolved = _resolve_paths(paths)
+    if not resolved:
+        console.print("[red]Pass at least one file[/red]")
+        raise typer.Exit(code=1)
+
+    from pixelkasten.configuration import ProposeOptions
     from pixelkasten.commands.propose import propose as run_propose
+    from pixelkasten.stores.record import records_dir_home
 
-    chosen_album = None if clear else album
-    updated = run_propose(str(path), chosen_album)
-    render_propose(console, updated, chosen_album)
+    options = ProposeOptions(album=album, album_id=album_id, new=new)
+
+    try:
+        lib = records_dir_home(os.path.commonpath(resolved))
+        chosen_album = run_propose(resolved, lib, options)
+    except (RuntimeError, ValueError) as e:
+        console.print(str(e), style="red", markup=False, soft_wrap=True)
+        raise typer.Exit(code=1)
+
+    render_propose(console, chosen_album, resolved)
 
 
 @app.command()
@@ -313,7 +332,7 @@ def cluster(
     library: Path | None = typer.Option(
         None,
         "--library",
-        help="Working library to read embeddings from; auto-detected from the first path.",
+        help="Working library to read embeddings from; auto-detected from the paths.",
         resolve_path=True,
     ),
     min_cluster_size: int = typer.Option(
@@ -322,21 +341,21 @@ def cluster(
         help="HDBSCAN's minimum cluster size (>= 2).",
     ),
 ):
-    """Cluster a set of paths via HDBSCAN; print {label: [path]} as JSON."""
+    """Cluster a set of paths via HDBSCAN; print the clusters as JSON."""
     from pixelkasten.commands.cluster import cluster as run_cluster
     from pixelkasten.stores.record import records_dir_home
 
-    resolved = _resolve_cluster_paths(paths)
+    resolved = _resolve_paths(paths)
     if not resolved:
         render_cluster(console, {})
         return
 
-    lib = str(library) if library else records_dir_home(resolved[0])
+    lib = str(library) if library else records_dir_home(os.path.commonpath(resolved))
     grouped = run_cluster(resolved, lib, min_cluster_size)
     render_cluster(console, grouped)
 
 
-def _resolve_cluster_paths(args: list[str] | None) -> list[str]:
+def _resolve_paths(args: list[str] | None) -> list[str]:
     """Read paths from args, else from stdin (one per line)."""
     import sys as _sys
 

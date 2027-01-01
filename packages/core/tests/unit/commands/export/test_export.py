@@ -24,7 +24,8 @@ def _build_library(tmp_path, entries: list[dict]) -> str:
 
     ``group_id`` defaults to the filename when not provided, making each
     entry a singleton group — matches the real emit contract where every
-    record has a ``group_id`` field.
+    record has a ``group_id`` field. Without ``album_id``, a record looks
+    like one from before album IDs, where the name identifies the album.
     """
     lib = tmp_path / "lib"
     pk = lib / ".pixelkasten"
@@ -37,8 +38,9 @@ def _build_library(tmp_path, entries: list[dict]) -> str:
             "album": entry.get("album"),
             "group_id": entry.get("group_id", entry["filename"]),
         }
-        if "proposed_album" in entry:
-            record["proposed_album"] = entry["proposed_album"]
+        for field in ("album_id", "proposed_album", "proposed_album_id"):
+            if field in entry:
+                record[field] = entry[field]
         (pk / f"{entry['filename']}.pk.json").write_text(json.dumps(record))
     return str(lib)
 
@@ -269,6 +271,32 @@ class TestGroupBehavior:
             os.path.join("2024", "20240101-Baku trip", "20240101-120000.jpg"),
             os.path.join("2024", "20240101-Baku trip", "20240107-090000.jpg"),
             os.path.join("2024", "20240101-Baku trip", "20240113-180622.jpg"),
+        ]
+
+    @pytest.mark.parametrize("field", ["album", "proposed_album"])
+    def test_separates_albums_that_share_a_name(self, tmp_path, field):
+        # The album ID decides, also when the dates could suggest something else:
+        # the first holiday goes into January, and the second starts in that year.
+        lib = _build_library(
+            tmp_path,
+            [
+                {"filename": name, "dates": [date], field: "Christmas", f"{field}_id": album_id}
+                for name, date, album_id in [
+                    ("aaa.jpg", "2025-12-24T18:00:00", "first"),
+                    ("bbb.jpg", "2026-01-02T12:00:00", "first"),
+                    ("ccc.jpg", "2026-12-24T18:00:00", "second"),
+                ]
+            ],
+        )
+        dst = str(tmp_path / "out")
+
+        export(lib, dst, ExportOptions())
+
+        # Each holiday has its own folder, dated by its first photo
+        assert _listing(dst) == [
+            os.path.join("2025", "20251224-Christmas", "20251224-180000.jpg"),
+            os.path.join("2025", "20251224-Christmas", "20260102-120000.jpg"),
+            os.path.join("2026", "20261224-Christmas", "20261224-180000.jpg"),
         ]
 
 

@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 
 from helpers import make_options, noop_progress
-from pixelkasten.configuration import ExportOptions, EnrichOptions
+from pixelkasten.configuration import ExportOptions, EnrichOptions, ProposeOptions
 from pixelkasten.commands.ingest import ingest
 from pixelkasten.commands.enrich import enrich
 from pixelkasten.commands.export import export as run_export
@@ -73,6 +73,28 @@ def _media_basename(lib: Path) -> str:
     )
 
 
+def _listing(root: str) -> list[str]:
+    out: list[str] = []
+    for dirpath, _dirs, files in os.walk(root):
+        for f in files:
+            out.append(os.path.relpath(os.path.join(dirpath, f), root))
+    return sorted(out)
+
+
+def _import_archive(source: Path, lib: Path) -> dict[str, str]:
+    """Import ``source`` into ``lib``; map each source filename to its library copy."""
+    state = ingest(
+        make_options(source=str(source), destination=str(lib), mode="archive"),
+        progress=noop_progress,
+    )
+    return {
+        # source filename -> library copy
+        os.path.basename(e.media_path): e.apply.target_path
+        for e in state.manifest
+        if e.apply is not None and e.apply.target_path is not None
+    }
+
+
 class TestAgentWorkflow:
     @patch("reverse_geocoder.search")
     @patch("pixelkasten.tools.clip.embed_images")
@@ -105,7 +127,7 @@ class TestAgentWorkflow:
         assert sidecar["location"] == {"city": "Paris", "region": "IDF", "country": "FR"}
 
         # 3. propose -> agent's decision recorded
-        propose(str(lib / media_name), "Paris weekend")
+        propose([str(lib / media_name)], str(lib), ProposeOptions(album="Paris weekend"))
         with open(sidecar_path) as f:
             sidecar = json.load(f)
         assert sidecar["proposed_album"] == "Paris weekend"
@@ -121,3 +143,54 @@ class TestAgentWorkflow:
         # File lands in the proposed album folder, prefixed with its date
         expected = os.path.join("2024", "20240702-Paris weekend", "20240702-155627.jpg")
         assert expected in files
+
+    def test_two_holidays_in_one_flat_folder_become_two_albums(self, tmp_path):
+        source = tmp_path / "source"
+        lib = tmp_path / "lib"
+        export = tmp_path / "export"
+        source.mkdir()
+
+        # All photos are in one folder, so only the agent can tell the holidays apart
+        shutil.copy2(FIXTURES_DIR / "2025-12-24.jpg", source / "a.jpg")
+        shutil.copy2(FIXTURES_DIR / "2026-01-02.jpg", source / "b.jpg")
+        shutil.copy2(FIXTURES_DIR / "2026-12-24.jpg", source / "c.jpg")
+        media = _import_archive(source, lib)
+
+        propose([media["a.jpg"], media["b.jpg"]], str(lib), ProposeOptions(album="Christmas"))
+
+        # The name is taken now, so the agent sees that album and must choose
+        with pytest.raises(ValueError, match="2025-12-24 18:00:00 to 2026-01-02 12:00:00"):
+            propose([media["c.jpg"]], str(lib), ProposeOptions(album="Christmas"))
+        propose([media["c.jpg"]], str(lib), ProposeOptions(album="Christmas", new=True))
+
+        run_export(str(lib), str(export), ExportOptions())
+
+        # Each holiday has its own folder, and the January photo stays with its holiday
+        assert _listing(str(export)) == [
+            os.path.join("2025", "20251224-Christmas", "20251224-180000.jpg"),
+            os.path.join("2025", "20251224-Christmas", "20260102-120000.jpg"),
+            os.path.join("2026", "20261224-Christmas", "20261224-180000.jpg"),
+        ]
+
+    def test_loose_photo_joins_an_imported_album(self, tmp_path):
+        source = tmp_path / "source"
+        lib = tmp_path / "lib"
+        export = tmp_path / "export"
+        (source / "Christmas").mkdir(parents=True)
+
+        shutil.copy2(FIXTURES_DIR / "2025-12-24.jpg", source / "Christmas" / "a.jpg")
+        shutil.copy2(FIXTURES_DIR / "2026-01-02.jpg", source / "loose.jpg")
+        media = _import_archive(source, lib)
+
+        # The agent reads the album ID from a photo that is already in the album
+        with open(lib / ".pixelkasten" / f"{os.path.basename(media['a.jpg'])}.pk.json") as f:
+            album_id = json.load(f)["album_id"]
+        propose([media["loose.jpg"]], str(lib), ProposeOptions(album_id=album_id))
+
+        run_export(str(lib), str(export), ExportOptions())
+
+        # Both photos share the folder of the imported album
+        assert _listing(str(export)) == [
+            os.path.join("2025", "20251224-Christmas", "20251224-180000.jpg"),
+            os.path.join("2025", "20251224-Christmas", "20260102-120000.jpg"),
+        ]

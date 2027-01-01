@@ -11,6 +11,7 @@ entries (the "manifest"). Types are grouped by pipeline stage:
 from dataclasses import dataclass, field
 from enum import Enum
 
+from pixelkasten.stores.record.types import Album
 from pixelkasten.types import Status
 
 
@@ -30,8 +31,8 @@ class Source:
     # "album" or "loose" — from Takeout albums or archive folder structure
     type: str
 
-    # Takeout album or immediate archive parent folder name; None for loose files
-    name: str | None = None
+    # Takeout album or immediate archive parent folder; None for loose files
+    album: Album | None = None
 
 
 @dataclass
