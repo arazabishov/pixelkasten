@@ -16,7 +16,7 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
-from helpers import make_options, noop_progress
+from helpers import make_options, noop_progress, read_record
 from pixelkasten.configuration import ExportOptions, EnrichOptions, ProposeOptions
 from pixelkasten.commands.ingest import ingest
 from pixelkasten.commands.enrich import enrich
@@ -120,17 +120,13 @@ class TestAgentWorkflow:
             mock_open.return_value = object()
             enrich(EnrichOptions(library=str(lib), video_frames=5))
 
-        # Geocode result is now persisted in the sidecar
-        sidecar_path = lib / ".pixelkasten" / f"{media_name}.pk.json"
-        with open(sidecar_path) as f:
-            sidecar = json.load(f)
-        assert sidecar["location"] == {"city": "Paris", "region": "IDF", "country": "FR"}
+        # Geocode result is now persisted in the record
+        record = read_record(str(lib), media_name)
+        assert (record["city"], record["region"], record["country"]) == ("Paris", "IDF", "FR")
 
         # 3. propose -> agent's decision recorded
         propose([str(lib / media_name)], str(lib), ProposeOptions(album="Paris weekend"))
-        with open(sidecar_path) as f:
-            sidecar = json.load(f)
-        assert sidecar["proposed_album"] == "Paris weekend"
+        assert read_record(str(lib), media_name)["proposed_album"] == "Paris weekend"
 
         # 4. apply -> proposed_album drives the export folder
         run_export(str(lib), str(export), ExportOptions())
@@ -183,8 +179,7 @@ class TestAgentWorkflow:
         media = _import_archive(source, lib)
 
         # The agent reads the album ID from a photo that is already in the album
-        with open(lib / ".pixelkasten" / f"{os.path.basename(media['a.jpg'])}.pk.json") as f:
-            album_id = json.load(f)["album_id"]
+        album_id = read_record(str(lib), os.path.basename(media["a.jpg"]))["album_id"]
         propose([media["loose.jpg"]], str(lib), ProposeOptions(album_id=album_id))
 
         run_export(str(lib), str(export), ExportOptions())

@@ -2,19 +2,19 @@
 Tests for the emit stage.
 
 Emit copies keepers to a flat <dst>/<file_id>.<ext> layout and writes a
-per-asset record JSON into <dst>/.pixelkasten/. Tests run against a real
-tmp filesystem (not mocked) so we can inspect the written records.
+record for each of them. Tests run against a real tmp filesystem (not
+mocked) so we can inspect the written records.
 
 EXIF writes are mocked to avoid an exiftool dependency in unit tests; the
 integration suite covers the real exiftool path.
 """
 
-import json
 import os
 import re
+from datetime import datetime
 from unittest.mock import patch
 
-from helpers import make_options
+from helpers import make_options, read_record
 from pixelkasten.commands.ingest.types import (
     ApplyResult,
     Dedupe,
@@ -46,7 +46,6 @@ def _entry(
     geo=None,
     write_tags=None,
     metadata_status=Status.PROCESSED,
-    source_type="loose",
     source_album=None,
     sidecar_path=None,
     dedupe_result=DedupeResult.KEEP,
@@ -64,7 +63,7 @@ def _entry(
         metadata = Metadata(status=Status.SKIPPED, error="unsupported")
     return IngestEntry(
         media_path=media_path,
-        source=Source(type=source_type, album=source_album),
+        source=Source(type="album" if source_album else "loose", album=source_album),
         dedupe=Dedupe(status=Status.PROCESSED, result=dedupe_result, hash="abc"),
         metadata=metadata,
         sidecar=SidecarMatch(path=sidecar_path, confidence=3) if sidecar_path else None,
@@ -83,9 +82,9 @@ def _emitted_file_id(apply_target_path: str) -> str:
     return os.path.splitext(os.path.basename(apply_target_path))[0]
 
 
-def _read_record(dest, final_name) -> dict:
-    with open(os.path.join(dest, ".pixelkasten", final_name + ".pk.json")) as f:
-        return json.load(f)
+def _read_entry(dest: str, entry: IngestEntry) -> dict:
+    """The record of the copy that emit made."""
+    return read_record(dest, os.path.basename(_target_path(entry)))
 
 
 class TestEmit:
@@ -135,7 +134,7 @@ class TestEmit:
             assert UUID_HEX.match(file_id), name
 
     @patch("pixelkasten.commands.ingest.stages.emit.write_metadata")
-    def test_writes_record_with_album_and_group_ids(self, mock_write_metadata, tmp_path):
+    def test_writes_record_with_date_geo_and_album(self, mock_write_metadata, tmp_path):
         dest = str(tmp_path / "dest")
         src = _make_source_file(tmp_path, "photo.heic")
         manifest = [
@@ -144,39 +143,74 @@ class TestEmit:
                 group_id="grp-abc",
                 dates=["2024-06-01T14:30:22"],
                 geo=Geo(latitude=52.52, longitude=13.40, altitude=34.0),
-                source_type="album",
                 source_album=Album(id="alb-abc", name="Wedding 2019"),
             )
         ]
 
         emit(manifest, make_options(destination=dest))
 
-        final_name = os.path.basename(_target_path(manifest[0]))
-        data = _read_record(dest, final_name)
+        record = _read_entry(dest, manifest[0])
 
-        # All import-time fields are present, including both IDs
-        assert data["dates"] == ["2024-06-01T14:30:22"]
-        assert data["geo"] == {"latitude": 52.52, "longitude": 13.40, "altitude": 34.0}
-        assert data["album"] == "Wedding 2019"
-        assert data["album_id"] == "alb-abc"
-        assert data["group_id"] == "grp-abc"
+        # All import-time fields are present
+        assert datetime.fromisoformat(record["date"]) == datetime(2024, 6, 1, 14, 30, 22)
+        assert (record["latitude"], record["longitude"]) == (52.52, 13.40)
+        assert record["altitude"] == 34.0
+        assert record["album"] == "Wedding 2019"
 
     @patch("pixelkasten.commands.ingest.stages.emit.write_metadata")
-    def test_record_has_empty_dates_when_metadata_absent(self, mock_write_metadata, tmp_path):
+    def test_photos_of_one_album_share_the_album(self, mock_write_metadata, tmp_path):
+        dest = str(tmp_path / "dest")
+        wedding = Album(id="first", name="Wedding")
+        other_wedding = Album(id="second", name="Wedding")
+        manifest = [
+            _entry(_make_source_file(tmp_path, "a.jpg"), group_id="a", source_album=wedding),
+            _entry(_make_source_file(tmp_path, "b.jpg"), group_id="b", source_album=wedding),
+            _entry(_make_source_file(tmp_path, "c.jpg"), group_id="c", source_album=other_wedding),
+        ]
+
+        emit(manifest, make_options(destination=dest))
+
+        first, second, other = (_read_entry(dest, entry) for entry in manifest)
+
+        # Two photos of one album share it, but they stay two photos
+        assert first["album_id"] == second["album_id"]
+        assert first["photo_id"] != second["photo_id"]
+
+        # Another album with the same name stays apart
+        assert other["album"] == "Wedding"
+        assert other["album_id"] != first["album_id"]
+
+    @patch("pixelkasten.commands.ingest.stages.emit.write_metadata")
+    def test_second_import_adds_to_the_library(self, mock_write_metadata, tmp_path):
+        # Two parts of a large Takeout, imported one after the other
+        dest = str(tmp_path / "dest")
+        wedding = Album(id="wedding", name="Wedding")
+        first = _entry(_make_source_file(tmp_path, "a.jpg"), group_id="a", source_album=wedding)
+        second = _entry(_make_source_file(tmp_path, "b.jpg"), group_id="b", source_album=wedding)
+
+        emit([first], make_options(destination=dest))
+        emit([second], make_options(destination=dest))
+
+        # The library has both photos, and the second one joins the album of the first one
+        assert _read_entry(dest, first)["album"] == "Wedding"
+        assert _read_entry(dest, second)["album_id"] == _read_entry(dest, first)["album_id"]
+        assert _read_entry(dest, second)["photo_id"] != _read_entry(dest, first)["photo_id"]
+
+    @patch("pixelkasten.commands.ingest.stages.emit.write_metadata")
+    def test_record_has_no_date_when_metadata_absent(self, mock_write_metadata, tmp_path):
         dest = str(tmp_path / "dest")
         src = _make_source_file(tmp_path, "photo.jpg")
         manifest = [_entry(src, group_id="zzz")]
 
         emit(manifest, make_options(destination=dest))
 
-        final_name = os.path.basename(_target_path(manifest[0]))
-        data = _read_record(dest, final_name)
+        record = _read_entry(dest, manifest[0])
 
-        # No metadata -> empty dates, null geo, null album, group_id still set
-        assert data["dates"] == []
-        assert data["geo"] is None
-        assert data["album"] is None
-        assert data["group_id"] == "zzz"
+        # No metadata -> no date, no geo, no album, but the file still belongs to a photo
+        assert record["date"] is None
+        assert record["latitude"] is None
+        assert record["album"] is None
+        assert record["photo_id"] is not None
 
     @patch("pixelkasten.commands.ingest.stages.emit.write_metadata")
     def test_record_geo_null_when_geo_absent(self, mock_write_metadata, tmp_path):
@@ -186,11 +220,10 @@ class TestEmit:
 
         emit(manifest, make_options(destination=dest))
 
-        final_name = os.path.basename(_target_path(manifest[0]))
-        data = _read_record(dest, final_name)
+        record = _read_entry(dest, manifest[0])
 
         # Geo missing on the entry -> null in the record
-        assert data["geo"] is None
+        assert (record["latitude"], record["longitude"]) == (None, None)
 
     @patch("pixelkasten.commands.ingest.stages.emit.write_metadata")
     def test_record_album_null_for_loose_entries(self, mock_write_metadata, tmp_path):
@@ -200,11 +233,8 @@ class TestEmit:
 
         emit(manifest, make_options(destination=dest))
 
-        final_name = os.path.basename(_target_path(manifest[0]))
-        data = _read_record(dest, final_name)
-
         # Loose entry -> album is null even when source has no name
-        assert data["album"] is None
+        assert _read_entry(dest, manifest[0])["album"] is None
 
     @patch("pixelkasten.commands.ingest.stages.emit.write_metadata")
     def test_group_members_get_distinct_filenames_sharing_group_id(
@@ -229,9 +259,9 @@ class TestEmit:
         # Filenames are distinct (no shared stem any more)
         assert _emitted_file_id(targets[0]) != _emitted_file_id(targets[1])
 
-        # But both records share the same group_id
-        records = [_read_record(dest, os.path.basename(t)) for t in targets]
-        assert records[0]["group_id"] == records[1]["group_id"] == "grp"
+        # But both files belong to the same photo
+        records = [_read_entry(dest, entry) for entry in manifest]
+        assert records[0]["photo_id"] == records[1]["photo_id"]
 
     @patch("pixelkasten.commands.ingest.stages.emit.write_metadata")
     def test_same_extension_siblings_get_distinct_filenames_no_underscore_suffix(
@@ -262,9 +292,9 @@ class TestEmit:
         for t in targets:
             assert "_" not in os.path.basename(t)
 
-        # Both records carry the shared group_id so downstream tools find them
-        records = [_read_record(dest, os.path.basename(t)) for t in targets]
-        assert records[0]["group_id"] == records[1]["group_id"] == "grp"
+        # Both files belong to the same photo, so downstream tools find them
+        records = [_read_entry(dest, entry) for entry in manifest]
+        assert records[0]["photo_id"] == records[1]["photo_id"]
 
     @patch("pixelkasten.commands.ingest.stages.emit.write_metadata")
     def test_invokes_exiftool_when_write_tags_present(self, mock_write_metadata, tmp_path):
@@ -339,8 +369,8 @@ class TestEmit:
 
         emit(manifest, make_options(destination=dest))
 
-        # With nothing to emit, the destination directory is never created
-        assert not os.path.exists(dest)
+        # Nothing is copied
+        assert list(tmp_path.glob("dest/*.jpg")) == []
 
         # And no apply state is set on the entry
         assert manifest[0].apply is None

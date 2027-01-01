@@ -6,43 +6,13 @@ Builds working-library fixtures on disk (real files + records in
 since these are pure file-system operations.
 """
 
-import json
 import os
 
 import pytest
 
+from helpers import make_library, read_record
 from pixelkasten.configuration import ExportOptions
 from pixelkasten.commands.export import export
-
-
-def _build_library(tmp_path, entries: list[dict]) -> str:
-    """
-    Build a working library at tmp_path/lib.
-
-    Each entry: {"filename": "abc.heic", "dates": [...], "album": ...,
-                 "proposed_album": ..., "group_id": ...}
-
-    ``group_id`` defaults to the filename when not provided, making each
-    entry a singleton group — matches the real emit contract where every
-    record has a ``group_id`` field. Without ``album_id``, a record looks
-    like one from before album IDs, where the name identifies the album.
-    """
-    lib = tmp_path / "lib"
-    pk = lib / ".pixelkasten"
-    pk.mkdir(parents=True)
-    for entry in entries:
-        (lib / entry["filename"]).write_bytes(entry.get("content", b"\xff"))
-        record = {
-            "dates": entry.get("dates", []),
-            "geo": entry.get("geo"),
-            "album": entry.get("album"),
-            "group_id": entry.get("group_id", entry["filename"]),
-        }
-        for field in ("album_id", "proposed_album", "proposed_album_id"):
-            if field in entry:
-                record[field] = entry[field]
-        (pk / f"{entry['filename']}.pk.json").write_text(json.dumps(record))
-    return str(lib)
 
 
 def _listing(root: str) -> list[str]:
@@ -56,16 +26,15 @@ def _listing(root: str) -> list[str]:
 
 class TestExportTargets:
     def test_proposed_album_takes_precedence_over_init_album(self, tmp_path):
-        lib = _build_library(
+        lib = make_library(
             tmp_path,
-            [
-                {
-                    "filename": "abc.jpg",
-                    "dates": ["2024-06-01T14:30:22"],
+            {
+                "abc.jpg": {
+                    "date": "2024-06-01 14:30:22",
                     "album": "Original Album",
                     "proposed_album": "Agent's Choice",
                 }
-            ],
+            },
         )
         dst = str(tmp_path / "out")
 
@@ -76,15 +45,9 @@ class TestExportTargets:
         assert _listing(dst) == [expected]
 
     def test_init_album_used_when_no_proposed_album(self, tmp_path):
-        lib = _build_library(
+        lib = make_library(
             tmp_path,
-            [
-                {
-                    "filename": "abc.jpg",
-                    "dates": ["2024-06-01T14:30:22"],
-                    "album": "Wedding 2019",
-                }
-            ],
+            {"abc.jpg": {"date": "2024-06-01 14:30:22", "album": "Wedding 2019"}},
         )
         dst = str(tmp_path / "out")
 
@@ -96,12 +59,7 @@ class TestExportTargets:
         ]
 
     def test_loose_with_date_goes_to_year_folder(self, tmp_path):
-        lib = _build_library(
-            tmp_path,
-            [
-                {"filename": "abc.jpg", "dates": ["2024-06-01T14:30:22"]},
-            ],
-        )
+        lib = make_library(tmp_path, {"abc.jpg": {"date": "2024-06-01 14:30:22"}})
         dst = str(tmp_path / "out")
 
         export(lib, dst, ExportOptions())
@@ -111,18 +69,12 @@ class TestExportTargets:
 
     @pytest.mark.parametrize("album", [None, "Trip"])
     def test_undated_record_reports_missing_dates_before_copying(self, tmp_path, album):
-        lib = _build_library(
-            tmp_path,
-            [{"filename": "abc.jpg", "dates": [], "album": album}],
-        )
+        lib = make_library(tmp_path, {"abc.jpg": {"album": album}})
         dst = os.path.join(str(tmp_path), "out")
-        record_path = os.path.join(lib, ".pixelkasten", "abc.jpg.pk.json")
 
-        with pytest.raises(RuntimeError) as exc_info:
+        # The message names the file, so that the user can find it
+        with pytest.raises(RuntimeError, match=r"abc\.jpg.* has no date"):
             export(lib, dst, ExportOptions())
-
-        # Missing dates are reported without labeling the record malformed or legacy.
-        assert str(exc_info.value) == f"Record at {record_path} has no dates"
 
         # Planning fails before any destination or exported media is created.
         assert not os.path.exists(dst)
@@ -130,23 +82,8 @@ class TestExportTargets:
 
 class TestGroupBehavior:
     def test_group_members_co_locate_in_same_folder(self, tmp_path):
-        lib = _build_library(
-            tmp_path,
-            [
-                {
-                    "filename": "aaaaaa.heic",
-                    "group_id": "grp",
-                    "dates": ["2024-06-01T14:30:22"],
-                    "album": "Vacation",
-                },
-                {
-                    "filename": "bbbbbb.mov",
-                    "group_id": "grp",
-                    "dates": ["2024-06-01T14:30:22"],
-                    "album": "Vacation",
-                },
-            ],
-        )
+        photo = {"photo_id": "live", "date": "2024-06-01 14:30:22", "album": "Vacation"}
+        lib = make_library(tmp_path, {"aaaaaa.heic": photo, "bbbbbb.mov": photo})
         dst = str(tmp_path / "out")
 
         export(lib, dst, ExportOptions())
@@ -161,22 +98,14 @@ class TestGroupBehavior:
 
     def test_propagates_proposed_album_to_siblings_without_it(self, tmp_path):
         # One member has proposed_album, the other doesn't — both should
-        # end up in the proposed album folder because they share group_id.
-        lib = _build_library(
+        # end up in the proposed album folder because they are one photo.
+        photo = {"photo_id": "live", "date": "2024-06-01 14:30:22"}
+        lib = make_library(
             tmp_path,
-            [
-                {
-                    "filename": "aaaaaa.heic",
-                    "group_id": "grp",
-                    "dates": ["2024-06-01T14:30:22"],
-                    "proposed_album": "Berlin Trip",
-                },
-                {
-                    "filename": "bbbbbb.mov",
-                    "group_id": "grp",
-                    "dates": ["2024-06-01T14:30:22"],
-                },
-            ],
+            {
+                "aaaaaa.heic": {**photo, "proposed_album": "Berlin Trip"},
+                "bbbbbb.mov": photo,
+            },
         )
         dst = str(tmp_path / "out")
 
@@ -191,22 +120,13 @@ class TestGroupBehavior:
         ]
 
     def test_conflict_in_proposed_album_aborts_run(self, tmp_path):
-        lib = _build_library(
+        photo = {"photo_id": "live", "date": "2024-06-01 14:30:22"}
+        lib = make_library(
             tmp_path,
-            [
-                {
-                    "filename": "aaaaaa.heic",
-                    "group_id": "grp",
-                    "dates": ["2024-06-01T14:30:22"],
-                    "proposed_album": "Alice's choice",
-                },
-                {
-                    "filename": "bbbbbb.mov",
-                    "group_id": "grp",
-                    "dates": ["2024-06-01T14:30:22"],
-                    "proposed_album": "Bob's choice",
-                },
-            ],
+            {
+                "aaaaaa.heic": {**photo, "proposed_album": "Alice's choice"},
+                "bbbbbb.mov": {**photo, "proposed_album": "Bob's choice"},
+            },
         )
         dst = str(tmp_path / "out")
 
@@ -218,22 +138,13 @@ class TestGroupBehavior:
 
     def test_uses_min_date_across_group_for_album_folder(self, tmp_path):
         # Group members have different dates; folder uses the earliest.
-        lib = _build_library(
+        photo = {"photo_id": "live", "album": "Trip"}
+        lib = make_library(
             tmp_path,
-            [
-                {
-                    "filename": "aaaaaa.heic",
-                    "group_id": "grp",
-                    "dates": ["2024-06-05T10:00:00"],
-                    "album": "Trip",
-                },
-                {
-                    "filename": "bbbbbb.mov",
-                    "group_id": "grp",
-                    "dates": ["2024-06-01T08:00:00"],
-                    "album": "Trip",
-                },
-            ],
+            {
+                "aaaaaa.heic": {**photo, "date": "2024-06-05 10:00:00"},
+                "bbbbbb.mov": {**photo, "date": "2024-06-01 08:00:00"},
+            },
         )
         dst = str(tmp_path / "out")
 
@@ -251,13 +162,13 @@ class TestGroupBehavior:
         # Two distinct groups (different stems) share an album. The folder
         # date must be the album-wide min, not each group's own min — so they
         # collapse into one folder instead of two.
-        lib = _build_library(
+        lib = make_library(
             tmp_path,
-            [
-                {"filename": "aaa.jpg", "dates": ["2024-01-13T18:06:22"], "album": "Baku trip"},
-                {"filename": "bbb.jpg", "dates": ["2024-01-01T12:00:00"], "album": "Baku trip"},
-                {"filename": "ccc.jpg", "dates": ["2024-01-07T09:00:00"], "album": "Baku trip"},
-            ],
+            {
+                "aaa.jpg": {"date": "2024-01-13 18:06:22", "album": "Baku trip"},
+                "bbb.jpg": {"date": "2024-01-01 12:00:00", "album": "Baku trip"},
+                "ccc.jpg": {"date": "2024-01-07 09:00:00", "album": "Baku trip"},
+            },
         )
         dst = str(tmp_path / "out")
 
@@ -277,16 +188,15 @@ class TestGroupBehavior:
     def test_separates_albums_that_share_a_name(self, tmp_path, field):
         # The album ID decides, also when the dates could suggest something else:
         # the first holiday goes into January, and the second starts in that year.
-        lib = _build_library(
+        first = {field: "Christmas", f"{field}_id": "first"}
+        second = {field: "Christmas", f"{field}_id": "second"}
+        lib = make_library(
             tmp_path,
-            [
-                {"filename": name, "dates": [date], field: "Christmas", f"{field}_id": album_id}
-                for name, date, album_id in [
-                    ("aaa.jpg", "2025-12-24T18:00:00", "first"),
-                    ("bbb.jpg", "2026-01-02T12:00:00", "first"),
-                    ("ccc.jpg", "2026-12-24T18:00:00", "second"),
-                ]
-            ],
+            {
+                "aaa.jpg": {**first, "date": "2025-12-24 18:00:00"},
+                "bbb.jpg": {**first, "date": "2026-01-02 12:00:00"},
+                "ccc.jpg": {**second, "date": "2026-12-24 18:00:00"},
+            },
         )
         dst = str(tmp_path / "out")
 
@@ -303,12 +213,12 @@ class TestGroupBehavior:
 class TestCollisionHandling:
     def test_unrelated_assets_with_same_timestamp_get_dash_n_suffix(self, tmp_path):
         # Two unrelated stems with the same timestamp -> -1 suffix
-        lib = _build_library(
+        lib = make_library(
             tmp_path,
-            [
-                {"filename": "aaa.jpg", "dates": ["2024-06-01T14:30:22"]},
-                {"filename": "bbb.jpg", "dates": ["2024-06-01T14:30:22"]},
-            ],
+            {
+                "aaa.jpg": {"date": "2024-06-01 14:30:22"},
+                "bbb.jpg": {"date": "2024-06-01 14:30:22"},
+            },
         )
         dst = str(tmp_path / "out")
 
@@ -322,13 +232,31 @@ class TestCollisionHandling:
             os.path.join("2024", "20240601-143022.jpg"),
         ]
 
+    def test_files_of_one_photo_get_the_same_suffix(self, tmp_path):
+        # Two Live Photos from the same second. Library filenames are random, so the files
+        # of both photos can be mixed.
+        first = {"photo_id": "first", "date": "2024-06-01 14:30:22"}
+        second = {"photo_id": "second", "date": "2024-06-01 14:30:22"}
+        lib = make_library(
+            tmp_path,
+            {"aaa.heic": first, "bbb.mov": second, "ccc.mov": first, "ddd.heic": second},
+        )
+
+        state = export(lib, str(tmp_path / "out"), ExportOptions())
+        names = {os.path.basename(src): os.path.basename(dst) for src, dst in state.operations}
+
+        # The image and the video of each photo still belong together by name
+        assert names == {
+            "aaa.heic": "20240601-143022.heic",
+            "ccc.mov": "20240601-143022.mov",
+            "ddd.heic": "20240601-143022-1.heic",
+            "bbb.mov": "20240601-143022-1.mov",
+        }
+
 
 class TestForceAndDryRun:
     def test_refuses_when_destination_is_nonempty(self, tmp_path):
-        lib = _build_library(
-            tmp_path,
-            [{"filename": "abc.jpg", "dates": ["2024-06-01T14:30:22"]}],
-        )
+        lib = make_library(tmp_path, {"abc.jpg": {"date": "2024-06-01 14:30:22"}})
         dst = tmp_path / "out"
         dst.mkdir()
         (dst / "preexisting.txt").write_text("hi")
@@ -337,10 +265,7 @@ class TestForceAndDryRun:
             export(str(lib), str(dst), ExportOptions())
 
     def test_force_overwrites_existing_destination(self, tmp_path):
-        lib = _build_library(
-            tmp_path,
-            [{"filename": "abc.jpg", "dates": ["2024-06-01T14:30:22"]}],
-        )
+        lib = make_library(tmp_path, {"abc.jpg": {"date": "2024-06-01 14:30:22"}})
         dst = tmp_path / "out"
         dst.mkdir()
         (dst / "preexisting.txt").write_text("hi")
@@ -351,10 +276,7 @@ class TestForceAndDryRun:
         assert _listing(str(dst)) == [os.path.join("2024", "20240601-143022.jpg")]
 
     def test_dry_run_writes_nothing(self, tmp_path):
-        lib = _build_library(
-            tmp_path,
-            [{"filename": "abc.jpg", "dates": ["2024-06-01T14:30:22"]}],
-        )
+        lib = make_library(tmp_path, {"abc.jpg": {"date": "2024-06-01 14:30:22"}})
         dst = tmp_path / "out"
 
         state = export(str(lib), str(dst), ExportOptions(dry_run=True))
@@ -366,23 +288,20 @@ class TestForceAndDryRun:
         assert len(state.operations) == 1
 
     def test_working_library_is_untouched_after_export(self, tmp_path):
-        lib = _build_library(
+        lib = make_library(
             tmp_path,
-            [
-                {
-                    "filename": "abc.jpg",
-                    "dates": ["2024-06-01T14:30:22"],
+            {
+                "abc.jpg": {
+                    "date": "2024-06-01 14:30:22",
                     "album": "Wedding",
                     "proposed_album": "Berlin",
                 }
-            ],
+            },
         )
 
         # Snapshot the working library before
         before = _listing(lib)
-        record_before = json.loads(
-            open(os.path.join(lib, ".pixelkasten", "abc.jpg.pk.json")).read()
-        )
+        record_before = read_record(lib, "abc.jpg")
 
         export(lib, str(tmp_path / "out"), ExportOptions())
 
@@ -390,21 +309,14 @@ class TestForceAndDryRun:
         assert _listing(lib) == before
 
         # Record unchanged — proposed_album persists for re-runs
-        record_after = json.loads(open(os.path.join(lib, ".pixelkasten", "abc.jpg.pk.json")).read())
-        assert record_after == record_before
+        assert read_record(lib, "abc.jpg") == record_before
 
 
 class TestInvalidAlbumNames:
     def test_rejects_invalid_album_path_separators(self, tmp_path):
-        lib = _build_library(
+        lib = make_library(
             tmp_path,
-            [
-                {
-                    "filename": "abc.jpg",
-                    "dates": ["2024-06-01T14:30:22"],
-                    "album": "Trip/with/slashes",
-                }
-            ],
+            {"abc.jpg": {"date": "2024-06-01 14:30:22", "album": "Trip/with/slashes"}},
         )
         dst = str(tmp_path / "out")
 

@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from helpers import make_options, noop_progress
+from helpers import make_options, noop_progress, read_record
 from pixelkasten.configuration import ExportOptions, ProposeOptions
 from pixelkasten.commands.ingest import ingest
 from pixelkasten.commands.export import export as run_export
@@ -82,11 +82,6 @@ def _list_media(lib: Path) -> list[str]:
     )
 
 
-def _read_record(lib: Path, media_name: str) -> dict:
-    with open(lib / ".pixelkasten" / f"{media_name}.pk.json") as f:
-        return json.load(f)
-
-
 class TestSameExtensionGroupChain:
     """End-to-end: emit + propose + export with a same-extension collision."""
 
@@ -98,7 +93,7 @@ class TestSameExtensionGroupChain:
         lib.mkdir()
         _build_takeout_with_edited_variant(source)
 
-        # 1. import -> working library with two .jpg files sharing a group_id
+        # 1. import -> working library with two .jpg files of one photo
         ingest(
             make_options(source=str(source), destination=str(lib), skip_dedupe=True),
             progress=noop_progress,
@@ -109,24 +104,24 @@ class TestSameExtensionGroupChain:
         # Verify both same-extension files landed in the working library
         assert len(media) == 2, f"expected 2 emitted files, got {media!r}"
 
-        # Verify both records share the same group_id (the contract that
+        # Verify both files belong to the same photo (the contract that
         # propose and export rely on)
-        records = [_read_record(lib, name) for name in media]
-        group_ids = {r["group_id"] for r in records}
-        assert len(group_ids) == 1, (
-            f"both members of the same Takeout group should share group_id, got {group_ids!r}"
+        records = [read_record(str(lib), name) for name in media]
+        photo_ids = {r["photo_id"] for r in records}
+        assert len(photo_ids) == 1, (
+            f"both members of the same Takeout group should be one photo, got {photo_ids!r}"
         )
 
-        # The shared group_id is a non-empty string
-        (shared_group_id,) = group_ids
-        assert shared_group_id
+        # The shared ID is set
+        (shared_photo_id,) = photo_ids
+        assert shared_photo_id
 
         # 2. propose on one member -> both records get proposed_album
         propose([str(lib / media[0])], str(lib), ProposeOptions(album="Paris weekend"))
-        records_after = [_read_record(lib, name) for name in media]
+        records_after = [read_record(str(lib), name) for name in media]
 
         # Verify propagation: both members carry the same proposed_album
-        assert all(r.get("proposed_album") == "Paris weekend" for r in records_after), (
+        assert all(r["proposed_album"] == "Paris weekend" for r in records_after), (
             f"propose should propagate to all group siblings; got {records_after!r}"
         )
 

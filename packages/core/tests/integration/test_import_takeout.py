@@ -3,7 +3,7 @@ Integration tests for `init --from-takeout`: scan → link → dedupe → reconc
 
 These run the full pipeline against a real tmp filesystem and verify the
 working-library shape: GUID-named copies at the destination root and a
-companion sidecar JSON under .pixelkasten/.
+record for each of them.
 
 Requires exiftool installed (`brew install exiftool`).
 """
@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from helpers import make_options, noop_progress
+from helpers import make_options, noop_progress, read_record
 from pixelkasten.tools.exiftool import check_exiftool, read_metadata
 from pixelkasten.commands.ingest import ingest
 
@@ -104,20 +104,14 @@ def _by_source_basename(manifest) -> dict[str, str]:
     }
 
 
-def _read_pk_sidecar(dest_root: str, target_path: str) -> dict:
-    pk_path = os.path.join(dest_root, ".pixelkasten", os.path.basename(target_path) + ".pk.json")
-    with open(pk_path) as f:
-        return json.load(f)
-
-
 class TestInitTakeoutPipeline:
     """End-to-end behavior of `pixelkasten init --from-takeout`."""
 
-    def test_writes_exif_and_pk_sidecars_for_takeout_input(self, tmp_path):
+    def test_writes_exif_and_records_for_takeout_input(self, tmp_path):
         """
         For Takeout input, pipeline writes EXIF into copies (when missing on
-        disk) and emits a .pk.json sidecar with sidecar-derived dates and geo
-        for every keeper.
+        disk) and writes a record with the date and geo from the Takeout
+        sidecar for every keeper.
         """
         source = tmp_path / "source"
         dest = tmp_path / "dest"
@@ -207,14 +201,14 @@ class TestInitTakeoutPipeline:
         assert "2024:03:20" in img3_meta.get("EXIF:DateTimeOriginal", "")
         assert abs(img3_meta["Composite:GPSLatitude"] - 35.6762) < 0.01
 
-        # -- Every emitted file has a .pk.json sidecar with dates + geo --
+        # -- Every emitted file has a record with date + geo --
         for src, target in by_src.items():
-            sidecar = _read_pk_sidecar(str(dest), target)
-            assert sidecar["dates"], f"{src} sidecar should have dates"
-            assert sidecar["geo"] is not None, f"{src} sidecar should have geo"
+            record = read_record(str(dest), os.path.basename(target))
+            assert record["date"], f"{src} record should have a date"
+            assert record["latitude"] is not None, f"{src} record should have geo"
 
             # Loose entries (Photos from YYYY) have album = null
-            assert sidecar["album"] is None
+            assert record["album"] is None
 
     def test_dedupe_keeps_album_copy_when_loose_duplicate_exists(self, tmp_path):
         """
@@ -256,18 +250,18 @@ class TestInitTakeoutPipeline:
         # Only one survivor copied
         assert len(emitted) == 1
 
-        # Its sidecar records the album name (album-source winner)
-        sidecar = _read_pk_sidecar(str(dest), emitted[0])
-        assert sidecar["album"] == "Vacation"
+        # Its record has the album name (album-source winner)
+        record = read_record(str(dest), os.path.basename(emitted[0]))
+        assert record["album"] == "Vacation"
 
         # No stray .jpg files in the destination root beyond the survivor
         jpgs = [p for p in os.listdir(str(dest)) if p.endswith(".jpg")]
         assert len(jpgs) == 1
 
-    def test_skip_metadata_write_suppresses_exif_but_still_writes_pk_sidecar(self, tmp_path):
+    def test_skip_metadata_write_suppresses_exif_but_still_writes_record(self, tmp_path):
         """
-        With --skip-metadata-write the file is copied and a .pk.json sidecar
-        is still written (using dates read from the Takeout JSON), but no
+        With --skip-metadata-write the file is copied and a record is still
+        written (using dates read from the Takeout JSON), but no
         EXIF is written into the copy.
         """
         source = tmp_path / "source"
@@ -311,10 +305,10 @@ class TestInitTakeoutPipeline:
         assert disk.get("EXIF:DateTimeOriginal") is None
         assert disk.get("Composite:GPSLatitude") is None
 
-        # .pk.json sidecar still records dates and geo from the Takeout JSON
-        sidecar = _read_pk_sidecar(str(dest), target)
-        assert sidecar["dates"], "Record should contain the date from the Takeout JSON"
-        assert sidecar["geo"] is not None
+        # The record still has the date and geo from the Takeout JSON
+        record = read_record(str(dest), os.path.basename(target))
+        assert record["date"], "Record should contain the date from the Takeout JSON"
+        assert record["latitude"] is not None
 
     def test_dry_run_writes_nothing(self, tmp_path):
         source = tmp_path / "source"

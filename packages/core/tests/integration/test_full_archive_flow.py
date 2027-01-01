@@ -41,6 +41,20 @@ def _listing(root: str) -> list[str]:
 
 
 class TestFullArchivePipeline:
+    def test_import_without_photos_makes_an_empty_library(self, tmp_path):
+        source = tmp_path / "source"
+        lib = tmp_path / "lib"
+        source.mkdir()
+
+        ingest(
+            make_options(source=str(source), destination=str(lib), mode="archive"),
+            progress=noop_progress,
+        )
+
+        # The other commands still find a library, and it has no photos
+        state = run_export(str(lib), str(tmp_path / "export"), ExportOptions())
+        assert state.operations == []
+
     def test_root_level_archive_file_exports_to_year_folder(self, tmp_path):
         source = tmp_path / "source"
         lib = tmp_path / "lib"

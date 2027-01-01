@@ -351,6 +351,8 @@ def test_queues_timestamp_write_when_missing_from_disk(self):
 
 Keep test setup minimal. If the code under test doesn't reach a function, don't mock it.
 
+Build a library with `make_library` and read it with `read_record`, both in `packages/core/tests/helpers.py`, so that a test does not have to know how the library is stored.
+
 #### Tests follow source
 
 The directory structure under `packages/core/tests/` mirrors `packages/core/src/pixelkasten/`. When a source file moves or splits, the corresponding test file moves or splits the same way. This makes "where does the test for X live?" answerable by following the same path.

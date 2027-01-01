@@ -13,31 +13,15 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
+from helpers import make_library, read_record
 from pixelkasten.commands.enrich import enrich
 from pixelkasten.configuration import EnrichOptions
 from pixelkasten.types import Status
 
 
-def _make_working_library(tmp_path, records: dict[str, dict], media: dict[str, bytes]):
-    """
-    Build a minimal working-library layout under tmp_path/lib.
-
-    records: filename -> record dict written to .pixelkasten/<filename>.pk.json
-    media:   filename -> raw bytes written to <library>/<filename>
-    """
-    lib = tmp_path / "lib"
-    pk = lib / ".pixelkasten"
-    pk.mkdir(parents=True)
-    for name, data in records.items():
-        (pk / f"{name}.pk.json").write_text(json.dumps(data))
-    for name, payload in media.items():
-        (lib / name).write_bytes(payload)
-    return str(lib)
-
-
-def _read_record(library: str, name: str) -> dict:
-    with open(os.path.join(library, ".pixelkasten", f"{name}.pk.json")) as f:
-        return json.load(f)
+def _location(library: str, name: str) -> tuple:
+    record = read_record(library, name)
+    return record["city"], record["region"], record["country"]
 
 
 def _write_store(library: str, names: list[str]) -> None:
@@ -67,32 +51,16 @@ class TestGeocodeStep:
     @patch("reverse_geocoder.search")
     def test_writes_location_for_records_with_geo(self, mock_rg, fake_clip, tmp_path):
         mock_rg.return_value = [{"name": "Berlin", "admin1": "Berlin", "cc": "DE"}]
-        lib = _make_working_library(
-            tmp_path,
-            records={
-                "a.jpg": {
-                    "dates": ["2024-01-01T00:00:00"],
-                    "geo": {"latitude": 52.52, "longitude": 13.40, "altitude": None},
-                    "album": None,
-                }
-            },
-            media={"a.jpg": b"image-bytes"},
-        )
+        lib = make_library(tmp_path, {"a.jpg": {"latitude": 52.52, "longitude": 13.40}})
 
         enrich(EnrichOptions(library=lib, video_frames=5))
 
-        record = _read_record(lib, "a.jpg")
-
         # location: atomic fields straight from the reverse-geocode result
-        assert record["location"] == {"city": "Berlin", "region": "Berlin", "country": "DE"}
+        assert _location(lib, "a.jpg") == ("Berlin", "Berlin", "DE")
 
     @patch("reverse_geocoder.search")
     def test_skips_records_without_geo(self, mock_rg, fake_clip, tmp_path):
-        lib = _make_working_library(
-            tmp_path,
-            records={"a.jpg": {"dates": [], "geo": None, "album": None}},
-            media={"a.jpg": b"image-bytes"},
-        )
+        lib = make_library(tmp_path, {"a.jpg": {}})
 
         enrich(EnrichOptions(library=lib, video_frames=5))
 
@@ -100,75 +68,47 @@ class TestGeocodeStep:
         mock_rg.assert_not_called()
 
         # location remains absent
-        record = _read_record(lib, "a.jpg")
-        assert "location" not in record or record["location"] is None
+        assert _location(lib, "a.jpg") == (None, None, None)
 
     @patch("reverse_geocoder.search")
     def test_recomputes_location_even_when_already_set(self, mock_rg, fake_clip, tmp_path):
         mock_rg.return_value = [{"name": "Berlin", "admin1": "Berlin", "cc": "DE"}]
-        stale = {"name": "Stale", "region": "X", "country": "X"}
-        lib = _make_working_library(
-            tmp_path,
-            records={
-                "a.jpg": {
-                    "dates": [],
-                    "geo": {"latitude": 52.52, "longitude": 13.40, "altitude": None},
-                    "album": None,
-                    "location": stale,
-                }
-            },
-            media={"a.jpg": b"image-bytes"},
-        )
+        stale = {"city": "Stale", "region": "X", "country": "X"}
+        lib = make_library(tmp_path, {"a.jpg": {"latitude": 52.52, "longitude": 13.40, **stale}})
 
         enrich(EnrichOptions(library=lib, video_frames=5))
 
         # No resume: a record with geo is geocoded again, overwriting the stale value
         mock_rg.assert_called_once()
-        record = _read_record(lib, "a.jpg")
-        assert record["location"] == {"city": "Berlin", "region": "Berlin", "country": "DE"}
+        assert _location(lib, "a.jpg") == ("Berlin", "Berlin", "DE")
 
     @patch("reverse_geocoder.search")
     def test_geocodes_all_records_in_one_search_call(self, mock_rg, fake_clip, tmp_path):
         # rg.search returns one hit per input coord, in order; here two distinct places.
+        # Greenwich is on the prime meridian, so its longitude is a valid zero.
         mock_rg.return_value = [
             {"name": "Paris", "admin1": "IDF", "cc": "FR"},
-            {"name": "Lyon", "admin1": "ARA", "cc": "FR"},
+            {"name": "Greenwich", "admin1": "England", "cc": "GB"},
         ]
-        lib = _make_working_library(
+        lib = make_library(
             tmp_path,
-            records={
-                "a.jpg": {
-                    "dates": [],
-                    "geo": {"latitude": 48.8584, "longitude": 2.2945, "altitude": None},
-                    "album": None,
-                },
-                "b.jpg": {
-                    "dates": [],
-                    "geo": {"latitude": 45.76, "longitude": 4.84, "altitude": None},
-                    "album": None,
-                },
+            {
+                "a.jpg": {"latitude": 48.8584, "longitude": 2.2945},
+                "b.jpg": {"latitude": 51.48, "longitude": 0.0},
             },
-            media={"a.jpg": b"image-bytes", "b.jpg": b"image-bytes"},
         )
 
         enrich(EnrichOptions(library=lib, video_frames=5))
 
         # All geo'd records are reverse-geocoded in a single batched call, in input order
-        assert mock_rg.call_count == 1
-        assert _read_record(lib, "a.jpg")["location"]["city"] == "Paris"
-        assert _read_record(lib, "b.jpg")["location"]["city"] == "Lyon"
+        mock_rg.assert_called_once_with([(48.8584, 2.2945), (51.48, 0.0)], verbose=False)
+        assert read_record(lib, "a.jpg")["city"] == "Paris"
+        assert read_record(lib, "b.jpg")["city"] == "Greenwich"
 
 
 class TestEmbedStep:
     def test_writes_embeddings_npy_and_paths_json(self, fake_clip, tmp_path):
-        lib = _make_working_library(
-            tmp_path,
-            records={
-                "a.jpg": {"dates": [], "geo": None, "album": None},
-                "b.jpg": {"dates": [], "geo": None, "album": None},
-            },
-            media={"a.jpg": b"\xff\xd8\xff", "b.jpg": b"\xff\xd8\xff"},
-        )
+        lib = make_library(tmp_path, {"a.jpg": {}, "b.jpg": {}})
 
         enrich(EnrichOptions(library=lib, video_frames=5))
 
@@ -181,11 +121,7 @@ class TestEmbedStep:
         assert set(paths) == {"a.jpg", "b.jpg"}
 
     def test_overwrites_existing_store_each_run(self, fake_clip, tmp_path):
-        lib = _make_working_library(
-            tmp_path,
-            records={"a.jpg": {"dates": [], "geo": None, "album": None}},
-            media={"a.jpg": b"\xff"},
-        )
+        lib = make_library(tmp_path, {"a.jpg": {}})
 
         # A prior store exists; no-resume means this run rebuilds it from scratch.
         _write_store(lib, ["a.jpg", "stale.jpg"])
@@ -208,11 +144,7 @@ class TestEmbedStep:
             [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
             dtype=np.float32,
         )
-        lib = _make_working_library(
-            tmp_path,
-            records={"v.mp4": {"dates": [], "geo": None, "album": None}},
-            media={"v.mp4": b"fake-video"},
-        )
+        lib = make_library(tmp_path, {"v.mp4": {}})
 
         with patch("PIL.Image.open", return_value=object()):
             enrich(EnrichOptions(library=lib, video_frames=3))
@@ -233,11 +165,7 @@ class TestEmbedStep:
         # A hard CLIP failure aborts the run (fail fast), like a broken exiftool
         # aborts import — rather than silently marking everything failed.
         fake_clip.side_effect = RuntimeError("CLIP died")
-        lib = _make_working_library(
-            tmp_path,
-            records={"a.jpg": {"dates": [], "geo": None, "album": None}},
-            media={"a.jpg": b"image-bytes"},
-        )
+        lib = make_library(tmp_path, {"a.jpg": {}})
 
         with pytest.raises(RuntimeError, match="CLIP died"):
             enrich(EnrichOptions(library=lib, video_frames=5))
@@ -255,14 +183,7 @@ class TestEmbedStep:
                 raise OSError("cannot identify image file")
             return object()
 
-        lib = _make_working_library(
-            tmp_path,
-            records={
-                "good.jpg": {"dates": [], "geo": None, "album": None},
-                "bad.jpg": {"dates": [], "geo": None, "album": None},
-            },
-            media={"good.jpg": b"\xff\xd8\xff", "bad.jpg": b"garbage"},
-        )
+        lib = make_library(tmp_path, {"good.jpg": {}, "bad.jpg": {}})
 
         with patch("PIL.Image.open", side_effect=fake_open):
             summary = enrich(EnrichOptions(library=lib, video_frames=5))
@@ -298,17 +219,7 @@ class TestEnrich:
     @patch("reverse_geocoder.search")
     def test_state_reflects_what_was_written(self, mock_rg, fake_clip, tmp_path):
         mock_rg.return_value = [{"name": "Berlin", "admin1": "Berlin", "cc": "DE"}]
-        lib = _make_working_library(
-            tmp_path,
-            records={
-                "a.jpg": {
-                    "dates": [],
-                    "geo": {"latitude": 52.52, "longitude": 13.40, "altitude": None},
-                    "album": None,
-                }
-            },
-            media={"a.jpg": b"image-bytes"},
-        )
+        lib = make_library(tmp_path, {"a.jpg": {"latitude": 52.52, "longitude": 13.40}})
 
         summary = enrich(EnrichOptions(library=lib, video_frames=5))
 
@@ -326,11 +237,8 @@ class TestEnrich:
 
     @patch("reverse_geocoder.search")
     def test_reports_unsupported_top_level_files(self, mock_rg, tmp_path):
-        lib = _make_working_library(
-            tmp_path,
-            records={},
-            media={"notes.txt": b"not-media"},
-        )
+        lib = make_library(tmp_path, {})
+        (tmp_path / "lib" / "notes.txt").write_bytes(b"not-media")
 
         summary = enrich(EnrichOptions(library=lib, video_frames=5))
 
@@ -342,11 +250,8 @@ class TestEnrich:
 
     @patch("reverse_geocoder.search")
     def test_reports_supported_media_without_record(self, mock_rg, tmp_path):
-        lib = _make_working_library(
-            tmp_path,
-            records={},
-            media={"orphan.jpg": b"image-bytes"},
-        )
+        lib = make_library(tmp_path, {})
+        (tmp_path / "lib" / "orphan.jpg").write_bytes(b"image-bytes")
 
         summary = enrich(EnrichOptions(library=lib, video_frames=5))
 
@@ -359,17 +264,13 @@ class TestEnrich:
     @patch("reverse_geocoder.search")
     def test_reports_records_without_matching_media(self, mock_rg, tmp_path):
         # Record exists but its media file was deleted from the library root.
-        lib = _make_working_library(
-            tmp_path,
-            records={"ghost.jpg": {"dates": [], "geo": None, "album": None}},
-            media={},
-        )
+        lib = make_library(tmp_path, {"ghost.jpg": {}})
+        (tmp_path / "lib" / "ghost.jpg").unlink()
 
         summary = enrich(EnrichOptions(library=lib, video_frames=5))
 
         # Verify the unmatched record is captured for reporting
         assert len(summary.unmatched_records) == 1
-        assert summary.unmatched_records[0].path.endswith("ghost.jpg.pk.json")
 
         # No paired entries -> geocoder is not called
         mock_rg.assert_not_called()
@@ -377,17 +278,7 @@ class TestEnrich:
     @patch("reverse_geocoder.search")
     def test_rerun_redoes_all_work(self, mock_rg, fake_clip, tmp_path):
         mock_rg.return_value = [{"name": "Berlin", "admin1": "Berlin", "cc": "DE"}]
-        lib = _make_working_library(
-            tmp_path,
-            records={
-                "a.jpg": {
-                    "dates": [],
-                    "geo": {"latitude": 52.52, "longitude": 13.40, "altitude": None},
-                    "album": None,
-                }
-            },
-            media={"a.jpg": b"image-bytes"},
-        )
+        lib = make_library(tmp_path, {"a.jpg": {"latitude": 52.52, "longitude": 13.40}})
 
         enrich(EnrichOptions(library=lib, video_frames=5))
         summary = enrich(EnrichOptions(library=lib, video_frames=5))
@@ -405,17 +296,7 @@ class TestDryRun:
     @patch("reverse_geocoder.search")
     def test_populates_state_without_touching_disk(self, mock_rg, fake_clip, tmp_path):
         mock_rg.return_value = [{"name": "Berlin", "admin1": "Berlin", "cc": "DE"}]
-        lib = _make_working_library(
-            tmp_path,
-            records={
-                "a.jpg": {
-                    "dates": [],
-                    "geo": {"latitude": 52.52, "longitude": 13.40, "altitude": None},
-                    "album": None,
-                }
-            },
-            media={"a.jpg": b"\xff\xd8\xff"},
-        )
+        lib = make_library(tmp_path, {"a.jpg": {"latitude": 52.52, "longitude": 13.40}})
 
         summary = enrich(EnrichOptions(library=lib, video_frames=5, dry_run=True))
 
@@ -428,7 +309,6 @@ class TestDryRun:
         assert entry.embed.embedding.shape == (768,)
 
         # ...but emit never ran: the record has no location and no store exists
-        record = _read_record(lib, "a.jpg")
-        assert "location" not in record or record["location"] is None
+        assert _location(lib, "a.jpg") == (None, None, None)
         assert not os.path.exists(os.path.join(lib, ".pixelkasten", "embeddings.npy"))
         assert not os.path.exists(os.path.join(lib, ".pixelkasten", "embeddings.paths.json"))

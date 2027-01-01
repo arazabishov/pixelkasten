@@ -10,14 +10,13 @@ duplicates follow --prefer; uniform groups retain every copy.
 Requires exiftool installed (`brew install exiftool`).
 """
 
-import json
 import os
 import shutil
 from pathlib import Path
 
 import pytest
 
-from helpers import make_options, noop_progress
+from helpers import make_options, noop_progress, read_record
 from pixelkasten.tools.exiftool import check_exiftool, read_metadata
 from pixelkasten.commands.ingest import ingest
 
@@ -48,12 +47,6 @@ def _by_source_basename(manifest) -> dict[str, str]:
         for e in manifest
         if e.apply is not None and e.apply.target_path is not None
     }
-
-
-def _read_pk_sidecar(dest_root: str, target_path: str) -> dict:
-    pk_path = os.path.join(dest_root, ".pixelkasten", os.path.basename(target_path) + ".pk.json")
-    with open(pk_path) as f:
-        return json.load(f)
 
 
 class TestInitArchivePipeline:
@@ -91,20 +84,18 @@ class TestInitArchivePipeline:
 
         # Files at the source root are loose -> album=null
         for src, target in by_src.items():
-            sidecar = _read_pk_sidecar(str(dest), target)
-            assert sidecar["album"] is None, f"{src} record should have album=null"
+            record = read_record(str(dest), os.path.basename(target))
+            assert record["album"] is None, f"{src} record should have album=null"
 
-        # File with on-disk EXIF preserves it; reconcile pulled dates into the sidecar
-        with_exif_target = by_src["with_exif.jpg"]
-        with_exif_sidecar = _read_pk_sidecar(str(dest), with_exif_target)
-        assert with_exif_sidecar["dates"], "with_exif.jpg sidecar should record on-disk dates"
-        assert with_exif_sidecar["geo"] is not None
+        # File with on-disk EXIF preserves it; reconcile pulled its date into the record
+        with_exif = read_record(str(dest), os.path.basename(by_src["with_exif.jpg"]))
+        assert with_exif["date"], "with_exif.jpg record should have the on-disk date"
+        assert with_exif["latitude"] is not None
 
         # File without on-disk EXIF has no geo in archive mode — there's no
         # sidecar to fall back to.
-        no_exif_target = by_src["no_exif.jpg"]
-        no_exif_sidecar = _read_pk_sidecar(str(dest), no_exif_target)
-        assert no_exif_sidecar["geo"] is None
+        no_exif = read_record(str(dest), os.path.basename(by_src["no_exif.jpg"]))
+        assert no_exif["latitude"] is None
 
     def test_no_exif_is_written_into_copies(self, tmp_path):
         """
@@ -198,11 +189,11 @@ class TestInitArchivePipeline:
         by_src = _by_source_basename(manifest)
 
         # Subfolder file gets the folder name as album
-        wedding_record = _read_pk_sidecar(str(dest), by_src["in_album.jpg"])
+        wedding_record = read_record(str(dest), os.path.basename(by_src["in_album.jpg"]))
         assert wedding_record["album"] == "Wedding"
 
         # Root-level file stays loose
-        root_record = _read_pk_sidecar(str(dest), by_src["at_root.jpg"])
+        root_record = read_record(str(dest), os.path.basename(by_src["at_root.jpg"]))
         assert root_record["album"] is None
 
     def test_groups_archive_live_photo_siblings_by_stem(self, tmp_path):
