@@ -20,10 +20,11 @@ from pixelkasten.stores.record import write_record
 
 def emit(library: str, state: Enrich, progress: Callable) -> None:
     """Persist records geocode located, then overwrite the embeddings store."""
-    # geocode set `location` on the record of every geo-bearing entry; persist those.
-    located = [entry for entry in state.entries if entry.record.location is not None]
+    # geocode set `location` on every geo-bearing entry; persist those.
+    located = [entry for entry in state.entries if entry.location is not None]
     with progress("Writing locations", len(located)) as tick:
         for i, entry in enumerate(located):
+            entry.record.location = entry.location
             write_record(entry.record)
             tick(i + 1)
 

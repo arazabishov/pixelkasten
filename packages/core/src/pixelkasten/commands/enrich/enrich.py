@@ -43,7 +43,7 @@ def enrich(options: EnrichOptions, progress: Callable = noop_progress) -> Enrich
         unsupported_media=raw_library.unsupported_media,
     )
 
-    # Set a `location` on the record of every entry that has geo coordinates.
+    # Set a `location` on every entry that has geo coordinates.
     geocode(state, progress)
 
     # Compute an embedding for every entry; record it (or the failure) on the entry.

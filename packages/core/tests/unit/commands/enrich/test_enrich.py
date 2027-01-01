@@ -226,7 +226,7 @@ class TestEnrich:
         # One paired entry, geocoded and embedded
         assert len(summary.entries) == 1
         entry = summary.entries[0]
-        assert entry.record.location is not None
+        assert entry.location is not None
         assert entry.embed is not None
         assert entry.embed.status == Status.PROCESSED
 
@@ -287,7 +287,7 @@ class TestEnrich:
         assert mock_rg.call_count == 2
         assert fake_clip.call_count == 2
         entry = summary.entries[0]
-        assert entry.record.location is not None
+        assert entry.location is not None
         assert entry.embed is not None
         assert entry.embed.status == Status.PROCESSED
 
@@ -302,7 +302,7 @@ class TestDryRun:
 
         # The work is computed and staged on the entry...
         entry = summary.entries[0]
-        assert entry.record.location is not None
+        assert entry.location is not None
         assert entry.embed is not None
         assert entry.embed.status == Status.PROCESSED
         assert entry.embed.embedding is not None

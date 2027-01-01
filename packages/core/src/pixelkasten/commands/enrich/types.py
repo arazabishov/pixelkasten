@@ -38,8 +38,11 @@ class EnrichEntry:
     # top-level media file in the working library
     media: str
 
-    # parsed .pk.json record for the media file; geocode writes `location` onto it
+    # parsed .pk.json record for the media file
     record: Record
+
+    # reverse-geocoded city/region/country; None without geo coordinates
+    location: dict[str, str] | None = None
 
     # embedding outcome
     embed: Embed | None = None

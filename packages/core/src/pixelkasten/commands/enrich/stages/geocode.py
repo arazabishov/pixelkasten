@@ -6,12 +6,11 @@ from pixelkasten.commands.enrich.types import EnrichEntry, Enrich
 
 
 def geocode(state: Enrich, progress: Callable) -> None:
-    """Set `location` on the record of every entry that has geo coordinates.
+    """Set `location` on every entry that has geo coordinates.
 
-    Stays pure with respect to disk: the location is written onto the held
-    in-memory `Record`, and `emit` is still the only stage that persists it.
-    Every run recomputes from scratch — there is no skip-if-already-set,
-    matching ingest's "each run is a full run".
+    Stays pure with respect to disk: `emit` is the only stage that persists
+    the location. Every run recomputes from scratch — there is no
+    skip-if-already-set, matching ingest's "each run is a full run".
     """
     coordinates: list[tuple[float, float]] = []
     located: list[EnrichEntry] = []
@@ -31,7 +30,7 @@ def geocode(state: Enrich, progress: Callable) -> None:
 
     with progress("Reverse geocoding", len(located)) as tick:
         for i, (entry, hit) in enumerate(zip(located, results)):
-            entry.record.location = {
+            entry.location = {
                 "city": hit.get("name", ""),
                 "region": hit.get("admin1", ""),
                 "country": hit.get("cc", ""),
