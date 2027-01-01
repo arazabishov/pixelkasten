@@ -2,7 +2,7 @@
 Tests for the check command (`pixelkasten check <library>`).
 
 Builds working-library record fixtures on disk and asserts the reported
-conflicts and invalid album names.
+invalid album names.
 """
 
 import os
@@ -22,7 +22,7 @@ def test_reports_ok_for_a_clean_library(tmp_path):
 
     report = check(lib)
 
-    # A library with agreeing, valid proposals is ready to export
+    # A library with valid album names is ready to export
     assert report["ok"] is True
 
 
@@ -69,12 +69,12 @@ def test_reports_invalid_album_name_of_a_record_without_media(tmp_path):
     assert report["invalid_album_names"] == ["Trip/with/slashes"]
 
 
-def test_ignores_records_without_a_proposed_album(tmp_path):
+def test_ignores_records_without_an_album(tmp_path):
     lib = make_library(tmp_path, {"a.jpg": {"proposed_album": "Berlin"}, "b.jpg": {}})
 
     report = check(lib)
 
-    # Records that carry no proposal don't contribute conflicts
+    # A record without an album has no name that could be invalid
     assert report["ok"] is True
 
 

@@ -79,7 +79,7 @@ packages/core/src/pixelkasten/
     sidecar.py        # Google Takeout sidecar parser
     embeddings.py     # embeddings.npy I/O + path helpers (embeddings_npy_path, etc.)
   utils/              # generic, domain-free helpers (no disk I/O of library artifacts)
-    album.py          # album-name validation + proposed_album conflict detection (propose, check, export)
+    album.py          # album-name validation (propose, check, export)
     dates.py pil.py progress.py
 ```
 
@@ -159,7 +159,7 @@ Beyond `import`, the CLI exposes a small set of commands that the agent (or a hu
 | `pixelkasten similar <path> [--k N]` | k-NN over `embeddings.npy` by cosine. | Stdout (JSON) |
 | `pixelkasten cluster [paths…]` | HDBSCAN over a scoped slice of embeddings. Reads paths from args or stdin. | Stdout (JSON) |
 | `pixelkasten propose [paths…] --album <name>` / `--id <ID>` / `--clear` | Put files and their group siblings into one album. One call is one album, so pass all its files together. `--album` stops when another album has the name: use `--id` to add to that album, or `--new` to make another one. Reads paths from args or stdin. | Records |
-| `pixelkasten check <library>` | Report `proposed_album` conflicts (group members disagreeing) and invalid album names as JSON; exits non-zero when any are found. It does not validate dates or guarantee that `export` will succeed. | Stdout (JSON) |
+| `pixelkasten check <library>` | Report invalid album names as JSON; exits non-zero when any are found. It does not validate dates or guarantee that `export` will succeed. | Stdout (JSON) |
 | `pixelkasten export <library> --to <dst>` | Export the working library to an organized photo library. Reads records, resolves albums by fallback chain (proposed album → album from the import → date-driven year folder), copies into year/album folders. | Files at `<dst>` |
 
 ### Export library layout

@@ -65,5 +65,4 @@ def _to_record(row: sqlite3.Row) -> Record:
         longitude=row["longitude"],
         caption=row["caption"],
         album=album,
-        proposed_album=album if row["proposed_album_id"] else None,
     )

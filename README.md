@@ -62,7 +62,7 @@ A sample skill file for Claude Code lives at [`docs/SKILL.md`](docs/SKILL.md). C
 | `pixelkasten similar <path> [--k N]` | k-NN over the library's embeddings | Stdout (JSON) |
 | `pixelkasten cluster [paths…]` | HDBSCAN over a scoped slice | Stdout (JSON) |
 | `pixelkasten propose [paths…] --album <name>` | Put files and their group siblings into one album | Records |
-| `pixelkasten check <library>` | Report proposal conflicts and invalid album names; does not validate dates | Stdout (JSON) |
+| `pixelkasten check <library>` | Report invalid album names; does not validate dates | Stdout (JSON) |
 | `pixelkasten export <library> --to <dst>` | Export the working library to an organized layout | Files at dst |
 
 Read-only operations (listings, EXIF, records) use shell tools — `sqlite3`, `find`, `exiftool`, `ls`.
@@ -97,7 +97,7 @@ PixelKasten distinguishes a **working library** from an **export library**.
     20240620-100530-1.jpg          # -N suffix on collision
 ```
 
-Export requires a date in each record it exports. Import can find no usable date; export then fails during planning instead of placing an undated file at the root. Dates can come from native EXIF/QuickTime metadata, Takeout sidecar timestamps, or filesystem creation/modification fallbacks; filesystem dates are not confirmed capture dates. `pixelkasten check` reports proposal conflicts and invalid album names, not missing dates.
+Export requires a date in each record it exports. Import can find no usable date; export then fails during planning instead of placing an undated file at the root. Dates can come from native EXIF/QuickTime metadata, Takeout sidecar timestamps, or filesystem creation/modification fallbacks; filesystem dates are not confirmed capture dates. `pixelkasten check` reports invalid album names, not missing dates.
 
 You can delete the working library after a satisfactory export. Users who want to keep iterating with the agent keep both.
 

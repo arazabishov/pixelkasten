@@ -220,13 +220,13 @@ def export(
 def check(
     library: Path = typer.Argument(
         ...,
-        help="Working library to inspect for proposed_album conflicts before export.",
+        help="Working library to inspect for invalid album names before export.",
         exists=True,
         file_okay=False,
         resolve_path=True,
     ),
 ):
-    """Report proposed_album conflicts + invalid album names as JSON; exit 1 if any."""
+    """Report invalid album names as JSON; exit 1 if any."""
     from pixelkasten.commands.check import check as run_check
 
     report = run_check(str(library))

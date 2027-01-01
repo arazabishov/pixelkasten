@@ -171,7 +171,7 @@ def render_propose(console: Console, album: Album | None, paths: list[str]) -> N
 
 
 def render_check(console: Console, report: dict) -> None:
-    """Machine output: JSON report of conflicts + invalid album names."""
+    """Machine output: JSON report of invalid album names."""
     typer.echo(json.dumps(report, indent=2))
 
 

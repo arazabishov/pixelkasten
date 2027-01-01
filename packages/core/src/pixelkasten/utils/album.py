@@ -1,9 +1,8 @@
-"""Album-name validation and proposed_album conflict detection.
+"""Album-name validation.
 
-Shared by three consumers, so the rules live in one place: ``propose`` rejects
-an unsafe name at proposal time, ``check`` surfaces problems for the agent, and
-``export`` refuses to run while a group's members disagree. Pure functions over
-plain data — no command types, no disk I/O.
+Shared by three consumers, so the rule lives in one place: ``propose`` rejects
+an unsafe name at proposal time, ``check`` surfaces it for the agent, and
+``export`` refuses to run while one remains.
 """
 
 import re
@@ -17,17 +16,3 @@ def check_album_name(name: str) -> bool:
     if not name.strip():
         return False
     return _INVALID_NAME_CHARS.search(name) is None
-
-
-def check_album_conflicts(proposals_by_group: dict[str, set[str]]) -> list[tuple[str, list[str]]]:
-    """Groups whose members carry two or more distinct ``proposed_album`` values.
-
-    A group exports to a single album, so its members only need to *agree* — a
-    partial proposal (some members null) resolves fine. Returns ``(group_id,
-    sorted_proposals)`` for each conflicting group.
-    """
-    conflicts: list[tuple[str, list[str]]] = []
-    for group_id, proposals in proposals_by_group.items():
-        if len(proposals) > 1:
-            conflicts.append((group_id, sorted(proposals)))
-    return conflicts

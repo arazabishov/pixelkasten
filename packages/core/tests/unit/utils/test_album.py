@@ -1,9 +1,6 @@
-"""Tests for album-name validation and proposed_album conflict detection."""
+"""Tests for album-name validation."""
 
-from pixelkasten.utils.album import (
-    check_album_conflicts,
-    check_album_name,
-)
+from pixelkasten.utils.album import check_album_name
 
 
 class TestCheckAlbumName:
@@ -24,20 +21,3 @@ class TestCheckAlbumName:
     def test_rejects_control_characters(self):
         # Control characters aren't safe in a folder name
         assert check_album_name("bad\x00name") is False
-
-
-class TestCheckAlbumConflicts:
-    def test_reports_nothing_when_groups_agree(self):
-        # Members agreeing (or partially null) is not a conflict
-        groups = {"g1": {"Berlin"}, "g2": set()}
-
-        # No group has two distinct proposals
-        assert check_album_conflicts(groups) == []
-
-    def test_reports_group_with_two_distinct_proposals(self):
-        groups = {"g1": {"Alice", "Bob"}}
-
-        result = check_album_conflicts(groups)
-
-        # The conflicting group is reported with its sorted proposals
-        assert result == [("g1", ["Alice", "Bob"])]

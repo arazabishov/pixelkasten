@@ -44,9 +44,6 @@ class Record:
     # album for the export: the proposed album, or else the album from the import
     album: Album | None
 
-    # album the agent chose, set by propose
-    proposed_album: Album | None
-
     def require_date(self) -> datetime:
         """Return the date, raising when import found none.
 

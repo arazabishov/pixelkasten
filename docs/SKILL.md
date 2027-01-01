@@ -65,7 +65,7 @@ Substitute the real `<path-to-pixelkasten-repo>` (the user will tell you where i
 | `pixelkasten propose [paths…] --album <name> --new` | Make another album with a name that is already taken. | `pixelkasten propose bbe90b6f.jpg --album "Christmas" --new` |
 | `pixelkasten propose [paths…] --id <ID>` | Add the files to an existing album. | `pixelkasten propose bbe90b6f.jpg --id c04e8a51b7d24f6f9a0b3c5d7e9f1a2b` |
 | `pixelkasten propose [paths…] --clear` | Remove the proposed album from the photos of these files. | |
-| `pixelkasten check <library>` | Report proposal conflicts and invalid album names as JSON; does not validate dates. | `pixelkasten check .` |
+| `pixelkasten check <library>` | Report invalid album names as JSON; does not validate dates. | `pixelkasten check .` |
 
 For reads, the records are the source of truth — use `sqlite3`. **Do not call `exiftool` to inspect dates, geo, or album on these files.** `pixelkasten import` already extracted that data into the record; the file's on-disk EXIF and the record can diverge (e.g., when `--skip-metadata-write` was used), and the record is canonical for the agent's purposes.
 
@@ -158,7 +158,7 @@ When you understand what happens to files you don't propose, you'll make better 
 
 Files with the same album ID go into the same folder, and the folder date is the earliest date in that album.
 
-You only need to propose at step 1. Steps 2–3 are automatic, but all exported records need a `date`. Export fails during planning for records without one, with no undated-root fallback. Run `pixelkasten check <library>` after organizing to find proposal conflicts and invalid album names, and inspect dates separately: `check` does not validate them.
+You only need to propose at step 1. Steps 2–3 are automatic, but all exported records need a `date`. Export fails during planning for records without one, with no undated-root fallback. Run `pixelkasten check <library>` after organizing to find invalid album names, and inspect dates separately: `check` does not validate them.
 
 ## What the agent should never do
 

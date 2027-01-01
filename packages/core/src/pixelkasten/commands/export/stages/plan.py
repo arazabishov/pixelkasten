@@ -4,7 +4,7 @@ import os
 from datetime import datetime
 from itertools import count
 
-from pixelkasten.commands.export.types import Export, Group
+from pixelkasten.commands.export.types import Export, ExportEntry
 from pixelkasten.stores.record.types import Album
 
 
@@ -17,45 +17,43 @@ def plan(state: Export) -> None:
     record and has no undated fallback. Import may find no date, which
     ``require_date`` rejects.
     """
-    groups = state.grouped()
-
-    album_min_dates = _compute_album_min_dates(groups)
+    album_min_dates = _compute_album_min_dates(state.entries)
     used_paths: set[str] = set()
 
-    # Sort groups so collision suffixes (-1, -2) are assigned in a stable order.
-    for group in sorted(groups, key=lambda g: g.id):
-        album = group.target_album()
+    # Keep the files of a photo together, so that the image and the video of a Live Photo
+    # get the same collision suffix (-1, -2).
+    for entry in sorted(state.entries, key=lambda e: e.record.photo_id):
+        album = entry.record.album
 
-        for entry in group.entries:
-            extension = os.path.splitext(entry.media)[1]
-            own_date = entry.record.require_date()
-            name = f"{own_date.strftime('%Y%m%d-%H%M%S')}{extension}"
+        extension = os.path.splitext(entry.media)[1]
+        own_date = entry.record.require_date()
+        name = f"{own_date.strftime('%Y%m%d-%H%M%S')}{extension}"
 
-            if album:
-                # Folder uses the album-wide earliest date so all its groups collapse
-                # into one folder; the filename uses the file's own date.
-                folder_date = album_min_dates[album]
-                folder = f"{folder_date.year}/{folder_date.strftime('%Y%m%d')}-{album.name}"
+        if album:
+            # Folder uses the album-wide earliest date so all its photos collapse
+            # into one folder; the filename uses the file's own date.
+            folder_date = album_min_dates[album]
+            folder = f"{folder_date.year}/{folder_date.strftime('%Y%m%d')}-{album.name}"
 
-                target = os.path.join(folder, name)
-            else:
-                target = os.path.join(str(own_date.year), name)
+            target = os.path.join(folder, name)
+        else:
+            target = os.path.join(str(own_date.year), name)
 
-            entry.target = _disambiguate(target, used_paths)
-            used_paths.add(entry.target)
+        entry.target = _disambiguate(target, used_paths)
+        used_paths.add(entry.target)
 
 
-def _compute_album_min_dates(groups: list[Group]) -> dict[Album, datetime]:
-    """For each target album, the earliest date across every group in it.
+def _compute_album_min_dates(entries: list[ExportEntry]) -> dict[Album, datetime]:
+    """For each album, the earliest date across all its files.
 
-    Precomputed before any path is assigned because the folder date spans groups:
-    all groups in one album collapse into a single folder named by that earliest date.
+    Precomputed before any path is assigned because the folder date spans files:
+    all files of one album collapse into a single folder named by that earliest date.
     """
     out: dict[Album, datetime] = {}
-    for group in groups:
-        album = group.target_album()
+    for entry in entries:
+        album = entry.record.album
         if album:
-            date = group.min_date()
+            date = entry.record.require_date()
             out[album] = min(date, out.get(album, date))
     return out
 
