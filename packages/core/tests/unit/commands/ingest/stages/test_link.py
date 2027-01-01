@@ -5,6 +5,8 @@ These tests are the specification for Google Takeout sidecar matching.
 Every edge case encodes real-world filename truncation behavior.
 """
 
+import os
+
 from helpers import make_options
 from pixelkasten.commands.ingest.stages.link import link, _parse_name
 
@@ -130,7 +132,7 @@ class TestMetadataNormalizationAndMatching:
 
 class TestArchiveSourceFromFolderStructure:
     """Pin the new contract: archive mode propagates each file's parent
-    folder as ``source.album``. Files directly at the source root stay
+    folder as ``source.folder``. Files directly at the source root stay
     ``loose``; files in subfolders become ``album`` entries named after
     their immediate parent directory."""
 
@@ -146,7 +148,7 @@ class TestArchiveSourceFromFolderStructure:
 
         # Root-level files have no folder-as-album context
         assert entry.source.type == "loose"
-        assert entry.source.album is None
+        assert entry.source.folder is None
 
     def test_file_in_subfolder_becomes_album_named_for_parent(self):
         raw = {
@@ -160,7 +162,7 @@ class TestArchiveSourceFromFolderStructure:
 
         # Parent folder name becomes the album hint
         assert entry.source.type == "album"
-        assert entry.source.album.name == "Wedding"
+        assert os.path.basename(entry.source.folder) == "Wedding"
 
     def test_nested_folder_uses_immediate_parent_basename(self):
         # /archive/Wedding/Day1/photo.jpg → album="Day1", not "Wedding/Day1"
@@ -177,7 +179,7 @@ class TestArchiveSourceFromFolderStructure:
         # Immediate parent only — power users with deep hierarchies can
         # reorganize via `propose`
         assert entry.source.type == "album"
-        assert entry.source.album.name == "Day1"
+        assert os.path.basename(entry.source.folder) == "Day1"
 
     def test_source_root_with_trailing_slash_still_recognizes_root_files(self):
         # The source path may arrive with a trailing slash from typer's
@@ -194,8 +196,8 @@ class TestArchiveSourceFromFolderStructure:
         assert entry.source.type == "loose"
 
 
-class TestAlbumIds:
-    """Two albums can share a name, so export tells them apart by ID."""
+class TestAlbumFolders:
+    """Two albums can share a name, so the folder tells them apart."""
 
     def test_archive_folders_with_the_same_name_are_different_albums(self):
         raw = {
@@ -208,14 +210,13 @@ class TestAlbumIds:
             "files_metadata_albums": [],
         }
         m, _ = _link_and_map(raw, mode="archive", source="/archive")
-        first, second, other = (m[path].source.album for path in raw["files_media"])
+        first, second, other = (m[path].source.folder for path in raw["files_media"])
 
         # Photos from one folder belong to one album
         assert first == second
 
         # A folder with the same name somewhere else is another album
-        assert other.name == first.name
-        assert other.id != first.id
+        assert other != first
 
     def test_takeout_album_in_two_parts_is_one_album(self):
         # A large Takeout comes in parts, and each part repeats the album folder
@@ -226,7 +227,7 @@ class TestAlbumIds:
             "files_metadata_albums": [f"{folder}/metadata.json" for folder in folders],
         }
         m, _ = _link_and_map(raw)
-        first, second = (m[path].source.album for path in raw["files_media"])
+        first, second = (m[path].source.folder for path in raw["files_media"])
 
         # Both parts carry the same album
         assert first == second
@@ -524,9 +525,9 @@ class TestAlbumSourceDetection:
     def test_identifies_album_sources(self):
         m, _ = _link_and_map(self.RAW)
         assert m["/tmp/My Album/IMG_0076.PNG"].source.type == "album"
-        assert m["/tmp/My Album/IMG_0076.PNG"].source.album.name == "My Album"
+        assert m["/tmp/My Album/IMG_0076.PNG"].source.folder == "My Album"
         assert m["/tmp/Vacation 2024/photo.jpg"].source.type == "album"
-        assert m["/tmp/Vacation 2024/photo.jpg"].source.album.name == "Vacation 2024"
+        assert m["/tmp/Vacation 2024/photo.jpg"].source.folder == "Vacation 2024"
 
     def test_identifies_loose_files(self):
         m, _ = _link_and_map(self.RAW)

@@ -25,7 +25,7 @@ from pixelkasten.commands.ingest.types import Apply, ApplyResult, IngestEntry
 from pixelkasten.types import Status
 from pixelkasten.tools.exiftool import write_metadata
 from pixelkasten.utils.progress import noop_progress
-from pixelkasten.stores.record import Record, record_path, records_dir, write_record
+from pixelkasten.stores.record import Album, Record, record_path, records_dir, write_record
 
 
 def emit(
@@ -103,6 +103,11 @@ def _build_record(path: str, entry: IngestEntry) -> Record:
             "altitude": g.altitude,
         }
 
-    album = entry.source.album
+    album = _make_album(entry.source.folder) if entry.source.folder else None
 
     return Record(path=path, dates=dates, geo=geo, album=album, group_id=entry.group_id)
+
+
+def _make_album(folder: str) -> Album:
+    """Hash the folder, so that all photos of one album get the same ID."""
+    return Album(id=uuid.uuid5(uuid.NAMESPACE_URL, folder).hex, name=os.path.basename(folder))

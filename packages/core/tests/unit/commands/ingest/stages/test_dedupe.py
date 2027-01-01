@@ -2,18 +2,15 @@ import hashlib
 
 from helpers import make_options
 from pixelkasten.commands.ingest.types import Dedupe, DedupeResult, IngestEntry, Source
-from pixelkasten.stores.record.types import Album
 from pixelkasten.types import Status
 from pixelkasten.commands.ingest.stages.dedupe import dedupe_hash, dedupe_resolve
 
 
-def _entry(media_path, source_type, source_name=None, hash_val="hash1"):
+def _entry(media_path, source_type, source_folder=None, hash_val="hash1"):
     """Helper to create a manifest entry with dedupe pending status."""
-    album = Album(id=source_name, name=source_name) if source_name else None
-    source = Source(type=source_type, album=album)
     return IngestEntry(
         media_path=media_path,
-        source=source,
+        source=Source(type=source_type, folder=source_folder),
         dedupe=Dedupe(status=Status.PENDING, hash=hash_val),
     )
 

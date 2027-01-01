@@ -25,7 +25,6 @@ from pixelkasten.commands.ingest.types import (
     SidecarMatch,
     Source,
 )
-from pixelkasten.stores.record.types import Album
 from pixelkasten.types import Status
 from pixelkasten.commands.ingest.stages.emit import emit
 
@@ -46,7 +45,7 @@ def _entry(
     geo=None,
     write_tags=None,
     metadata_status=Status.PROCESSED,
-    source_album=None,
+    folder=None,
     sidecar_path=None,
     dedupe_result=DedupeResult.KEEP,
 ):
@@ -63,7 +62,7 @@ def _entry(
         metadata = Metadata(status=Status.SKIPPED, error="unsupported")
     return IngestEntry(
         media_path=media_path,
-        source=Source(type="album" if source_album else "loose", album=source_album),
+        source=Source(type="album" if folder else "loose", folder=folder),
         dedupe=Dedupe(status=Status.PROCESSED, result=dedupe_result, hash="abc"),
         metadata=metadata,
         sidecar=SidecarMatch(path=sidecar_path, confidence=3) if sidecar_path else None,
@@ -143,7 +142,7 @@ class TestEmit:
                 group_id="grp-abc",
                 dates=["2024-06-01T14:30:22"],
                 geo=Geo(latitude=52.52, longitude=13.40, altitude=34.0),
-                source_album=Album(id="alb-abc", name="Wedding 2019"),
+                folder="/src/Wedding 2019",
             )
         ]
 
@@ -158,25 +157,23 @@ class TestEmit:
         assert record["album"] == "Wedding 2019"
 
     @patch("pixelkasten.commands.ingest.stages.emit.write_metadata")
-    def test_photos_of_one_album_share_the_album(self, mock_write_metadata, tmp_path):
+    def test_photos_of_one_folder_share_an_album(self, mock_write_metadata, tmp_path):
         dest = str(tmp_path / "dest")
-        wedding = Album(id="first", name="Wedding")
-        other_wedding = Album(id="second", name="Wedding")
         manifest = [
-            _entry(_make_source_file(tmp_path, "a.jpg"), group_id="a", source_album=wedding),
-            _entry(_make_source_file(tmp_path, "b.jpg"), group_id="b", source_album=wedding),
-            _entry(_make_source_file(tmp_path, "c.jpg"), group_id="c", source_album=other_wedding),
+            _entry(_make_source_file(tmp_path, "a.jpg"), group_id="a", folder="/2024/Wedding"),
+            _entry(_make_source_file(tmp_path, "b.jpg"), group_id="b", folder="/2024/Wedding"),
+            _entry(_make_source_file(tmp_path, "c.jpg"), group_id="c", folder="/2025/Wedding"),
         ]
 
         emit(manifest, make_options(destination=dest))
 
         first, second, other = (_read_entry(dest, entry) for entry in manifest)
 
-        # Two photos of one album share it, but they stay two photos
+        # Two photos from one folder share its album, but they stay two photos
         assert first["album_id"] == second["album_id"]
         assert first["photo_id"] != second["photo_id"]
 
-        # Another album with the same name stays apart
+        # A folder with the same name somewhere else is another album
         assert other["album"] == "Wedding"
         assert other["album_id"] != first["album_id"]
 
@@ -184,9 +181,8 @@ class TestEmit:
     def test_second_import_adds_to_the_library(self, mock_write_metadata, tmp_path):
         # Two parts of a large Takeout, imported one after the other
         dest = str(tmp_path / "dest")
-        wedding = Album(id="wedding", name="Wedding")
-        first = _entry(_make_source_file(tmp_path, "a.jpg"), group_id="a", source_album=wedding)
-        second = _entry(_make_source_file(tmp_path, "b.jpg"), group_id="b", source_album=wedding)
+        first = _entry(_make_source_file(tmp_path, "a.jpg"), group_id="a", folder="Wedding")
+        second = _entry(_make_source_file(tmp_path, "b.jpg"), group_id="b", folder="Wedding")
 
         emit([first], make_options(destination=dest))
         emit([second], make_options(destination=dest))

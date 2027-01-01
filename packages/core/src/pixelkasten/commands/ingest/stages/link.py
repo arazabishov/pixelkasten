@@ -10,11 +10,9 @@ silently normalizes double extensions (.MP.jpg) and duplicate markers (1).
 
 import os
 import re
-import uuid
 
 from pixelkasten.commands.ingest.types import IngestEntry, SidecarMatch, Source
 from pixelkasten.configuration import IngestOptions
-from pixelkasten.stores.record.types import Album
 
 # Truncated variants of .supplemental-metadata (longest first for greedy matching).
 _METADATA_SUFFIX_PATTERN = re.compile(
@@ -69,7 +67,7 @@ def link(raw_collections: dict, options: IngestOptions) -> dict:
 
 def _link_archive(files_media: list[str], source_root: str) -> dict:
     """Archive mode: no sidecar matching. Files in subfolders inherit the
-    folder as ``source.album`` (treated as an album hint downstream);
+    folder as ``source.folder`` (treated as an album hint downstream);
     files at the source root stay loose."""
     source_root = os.path.normpath(source_root)
     manifest = [
@@ -101,13 +99,7 @@ def _archive_source(file_path: str, source_root: str) -> Source:
     if parent == source_root:
         return Source(type="loose")
 
-    album = Album(id=_album_id(parent), name=os.path.basename(parent))
-    return Source(type="album", album=album)
-
-
-def _album_id(key: str) -> str:
-    """Hash the key, so that all photos of one album get the same ID."""
-    return uuid.uuid5(uuid.NAMESPACE_URL, key).hex
+    return Source(type="album", folder=parent)
 
 
 def _link_takeout(raw_collections: dict, options: IngestOptions) -> dict:
@@ -125,11 +117,10 @@ def _link_takeout(raw_collections: dict, options: IngestOptions) -> dict:
 
     # Stage 2: index albums by directory. A split Takeout repeats an album's folder
     # in each part, so the folder name identifies the album, not the full path.
-    albums: dict[str, Album] = {}
+    albums: dict[str, str] = {}
     for path in files_metadata_albums:
         dir_path = os.path.dirname(path)
-        album_name = os.path.basename(dir_path)
-        albums[dir_path] = Album(id=_album_id(album_name), name=album_name)
+        albums[dir_path] = os.path.basename(dir_path)
 
     # Stage 3: pre-parse media files for performance.
     parsed_media = [_parse_media(fp) for fp in files_media]
@@ -141,7 +132,7 @@ def _link_takeout(raw_collections: dict, options: IngestOptions) -> dict:
         candidates = metadata_by_dir.get(dir_path, [])
 
         source = (
-            Source(type="album", album=albums[dir_path])
+            Source(type="album", folder=albums[dir_path])
             if dir_path in albums
             else Source(type="loose")
         )
