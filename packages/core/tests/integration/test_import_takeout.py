@@ -191,19 +191,19 @@ class TestInitTakeoutPipeline:
         disk_metadata = read_metadata(list(by_src.values()), VERIFY_TAGS)
 
         # -- No-EXIF source: timestamp and GPS now present from sidecar --
-        img1_meta = disk_metadata.get(by_src["IMG_001.jpg"])
+        img1_meta = disk_metadata[by_src["IMG_001.jpg"]]
         assert "2024:03:21" in img1_meta.get("EXIF:DateTimeOriginal", ""), (
             f"IMG_001 should have sidecar timestamp written; got {img1_meta.get('EXIF:DateTimeOriginal')}"
         )
         assert abs(img1_meta["Composite:GPSLatitude"] - 51.5007) < 0.01
 
         # -- Full-EXIF source: original timestamp preserved, not overwritten --
-        img2_meta = disk_metadata.get(by_src["IMG_002.jpg"])
+        img2_meta = disk_metadata[by_src["IMG_002.jpg"]]
         assert "2024:07:02" in img2_meta.get("EXIF:DateTimeOriginal", "")
         assert abs(img2_meta["Composite:GPSLatitude"] - 48.8584) < 0.01
 
         # -- Partial-EXIF source: timestamp kept, GPS added from sidecar --
-        img3_meta = disk_metadata.get(by_src["IMG_003.jpg"])
+        img3_meta = disk_metadata[by_src["IMG_003.jpg"]]
         assert "2024:03:20" in img3_meta.get("EXIF:DateTimeOriginal", "")
         assert abs(img3_meta["Composite:GPSLatitude"] - 35.6762) < 0.01
 
@@ -251,13 +251,13 @@ class TestInitTakeoutPipeline:
         )
         manifest = _run_result.manifest
 
-        emitted = [e for e in manifest if e.apply and e.apply.target_path]
+        emitted = [e.apply.target_path for e in manifest if e.apply and e.apply.target_path]
 
         # Only one survivor copied
         assert len(emitted) == 1
 
         # Its sidecar records the album name (album-source winner)
-        sidecar = _read_pk_sidecar(str(dest), emitted[0].apply.target_path)
+        sidecar = _read_pk_sidecar(str(dest), emitted[0])
         assert sidecar["album"] == "Vacation"
 
         # No stray .jpg files in the destination root beyond the survivor

@@ -267,11 +267,10 @@ class TestEmbedStep:
         with patch("PIL.Image.open", side_effect=fake_open):
             summary = enrich(EnrichOptions(library=lib, video_frames=5))
 
-        by_name = {os.path.basename(e.media): e for e in summary.entries}
+        statuses = {os.path.basename(e.media): e.embed.status for e in summary.entries if e.embed}
 
         # the corrupt file is isolated as ERROR; the good one is embedded
-        assert by_name["bad.jpg"].embed.status == Status.ERROR
-        assert by_name["good.jpg"].embed.status == Status.PROCESSED
+        assert statuses == {"bad.jpg": Status.ERROR, "good.jpg": Status.PROCESSED}
 
         # only the good file lands in the store
         with open(os.path.join(lib, ".pixelkasten", "embeddings.paths.json")) as f:
@@ -317,6 +316,7 @@ class TestEnrich:
         assert len(summary.entries) == 1
         entry = summary.entries[0]
         assert entry.record.location is not None
+        assert entry.embed is not None
         assert entry.embed.status == Status.PROCESSED
 
         # No leftover files on either side
@@ -395,8 +395,10 @@ class TestEnrich:
         # No resume: the second run geocodes and embeds the same file again
         assert mock_rg.call_count == 2
         assert fake_clip.call_count == 2
-        assert summary.entries[0].record.location is not None
-        assert summary.entries[0].embed.status == Status.PROCESSED
+        entry = summary.entries[0]
+        assert entry.record.location is not None
+        assert entry.embed is not None
+        assert entry.embed.status == Status.PROCESSED
 
 
 class TestDryRun:
@@ -420,7 +422,9 @@ class TestDryRun:
         # The work is computed and staged on the entry...
         entry = summary.entries[0]
         assert entry.record.location is not None
+        assert entry.embed is not None
         assert entry.embed.status == Status.PROCESSED
+        assert entry.embed.embedding is not None
         assert entry.embed.embedding.shape == (768,)
 
         # ...but emit never ran: the record has no location and no store exists

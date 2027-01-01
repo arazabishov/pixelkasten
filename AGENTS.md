@@ -217,6 +217,9 @@ uv run ruff check packages/
 
 # Format check
 uv run ruff format --check packages/
+
+# Type check, also of the tests
+uv run pyright
 ```
 
 ## Code conventions

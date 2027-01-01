@@ -71,6 +71,13 @@ def _entry(
     )
 
 
+def _target_path(entry: IngestEntry) -> str:
+    """The path of the copy that emit made; fails the test when emit made none."""
+    assert entry.apply is not None
+    assert entry.apply.target_path is not None
+    return entry.apply.target_path
+
+
 def _emitted_file_id(apply_target_path: str) -> str:
     return os.path.splitext(os.path.basename(apply_target_path))[0]
 
@@ -90,8 +97,7 @@ class TestEmit:
         emit(manifest, make_options(destination=dest))
 
         # File lands at <dest>/<uuid>.<ext>
-        target = manifest[0].apply.target_path
-        assert target is not None
+        target = _target_path(manifest[0])
 
         # Filename is a fresh uuid4 hex, not derived from group_id
         file_id = _emitted_file_id(target)
@@ -102,6 +108,7 @@ class TestEmit:
         assert open(target, "rb").read() == b"image-bytes"
 
         # Apply result reflects a plain copy (no write_tags queued)
+        assert manifest[0].apply is not None
         assert manifest[0].apply.result == ApplyResult.COPIED
 
     def test_drops_pixel_mode_tag_keeping_only_format_extension(self, tmp_path):
@@ -117,7 +124,7 @@ class TestEmit:
         emit(manifest, make_options(destination=dest))
 
         for entry in manifest:
-            name = os.path.basename(entry.apply.target_path)
+            name = os.path.basename(_target_path(entry))
             file_id, ext = os.path.splitext(name)
 
             # Only the format extension survives — the mode tag is gone
@@ -143,7 +150,7 @@ class TestEmit:
 
         emit(manifest, make_options(destination=dest))
 
-        final_name = os.path.basename(manifest[0].apply.target_path)
+        final_name = os.path.basename(_target_path(manifest[0]))
         data = _read_record(dest, final_name)
 
         # All four record fields are present, including group_id
@@ -160,7 +167,7 @@ class TestEmit:
 
         emit(manifest, make_options(destination=dest))
 
-        final_name = os.path.basename(manifest[0].apply.target_path)
+        final_name = os.path.basename(_target_path(manifest[0]))
         data = _read_record(dest, final_name)
 
         # No metadata -> empty dates, null geo, null album, group_id still set
@@ -177,7 +184,7 @@ class TestEmit:
 
         emit(manifest, make_options(destination=dest))
 
-        final_name = os.path.basename(manifest[0].apply.target_path)
+        final_name = os.path.basename(_target_path(manifest[0]))
         data = _read_record(dest, final_name)
 
         # Geo missing on the entry -> null in the record
@@ -191,7 +198,7 @@ class TestEmit:
 
         emit(manifest, make_options(destination=dest))
 
-        final_name = os.path.basename(manifest[0].apply.target_path)
+        final_name = os.path.basename(_target_path(manifest[0]))
         data = _read_record(dest, final_name)
 
         # Loose entry -> album is null even when source has no name
@@ -212,7 +219,7 @@ class TestEmit:
         emit(manifest, make_options(destination=dest))
 
         # Both members land on disk under their own uuid filenames
-        targets = [manifest[0].apply.target_path, manifest[1].apply.target_path]
+        targets = [_target_path(manifest[0]), _target_path(manifest[1])]
         for t in targets:
             assert os.path.exists(t)
             assert UUID_HEX.match(_emitted_file_id(t))
@@ -242,7 +249,7 @@ class TestEmit:
 
         emit(manifest, make_options(destination=dest))
 
-        targets = [manifest[0].apply.target_path, manifest[1].apply.target_path]
+        targets = [_target_path(manifest[0]), _target_path(manifest[1])]
 
         # Both files exist and have distinct names
         assert os.path.exists(targets[0])
@@ -275,7 +282,7 @@ class TestEmit:
         # exiftool wrapper is invoked on the destination copy, with the queued tags
         assert mock_write_metadata.call_count == 1
         called_path, called_tags = mock_write_metadata.call_args_list[0][0]
-        assert called_path == manifest[0].apply.target_path
+        assert called_path == _target_path(manifest[0])
         assert called_tags == ["DateTimeOriginal=2024:06:01 14:30:22"]
 
         # Result reflects the write
@@ -302,6 +309,7 @@ class TestEmit:
         emit(manifest, make_options(destination=dest))
 
         # Unsupported format never reaches the working library — no file emitted
+        assert manifest[0].apply is not None
         assert manifest[0].apply.target_path is None
 
         # No artifacts left on disk for the skipped entry

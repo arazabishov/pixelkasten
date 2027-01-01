@@ -37,12 +37,3 @@ src = [
 
 [tool.pyright]
 pythonVersion = "3.12"
-include = [
-  "packages/core/src",
-  "packages/cli/src",
-]
-extraPaths = [
-  "packages/core/src",
-  "packages/cli/src",
-  "packages/core/tests",
-]
