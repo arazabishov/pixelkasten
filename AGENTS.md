@@ -201,6 +201,8 @@ Python 3.12+ and uv are required to run the project. The following must be insta
 
 All Python dependencies (open-clip-torch, scikit-learn, numpy, ollama, reverse_geocoder, pillow-heif, ruff, pytest) are managed by uv. Run `uv sync` to install them. Note that CLIP weights (~890MB) and the reverse_geocoder data file are downloaded on first use and cached locally; thereafter the toolbox operates offline.
 
+`uv.lock` must only have links to PyPI, so that everyone can install the project. The `[[tool.uv.index]]` setting in the root `pyproject.toml` makes sure of that, so don't remove it.
+
 ## Useful commands
 
 ```bash

@@ -12,6 +12,13 @@ dev-dependencies = [
   "pyright>=1.1.0",
 ]
 
+# Keep the links in uv.lock on PyPI, so that everyone can install the project, also when
+# your own uv config uses another index.
+[[tool.uv.index]]
+name = "pypi"
+url = "https://pypi.org/simple"
+default = true
+
 [tool.pytest.ini_options]
 testpaths = [
   "packages/core/tests",
