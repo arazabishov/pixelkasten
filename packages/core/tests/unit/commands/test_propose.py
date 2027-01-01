@@ -1,7 +1,8 @@
 """Tests for commands/propose.py — write proposed_album to group siblings."""
 
-import json
 import os
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 import pytest
 
@@ -108,20 +109,6 @@ class TestPropose:
         # The file that the library knows has no album either
         assert read_record(lib, "a.jpg")["proposed_album"] is None
 
-    def test_raises_when_record_missing_group_id(self, tmp_path):
-        lib = tmp_path / "lib"
-        pk = lib / ".pixelkasten"
-        pk.mkdir(parents=True)
-        (lib / "a.jpg").write_bytes(b"\xff")
-
-        # Pre-1.0 record missing the group_id field
-        (pk / "a.jpg.pk.json").write_text(json.dumps({"dates": [], "geo": None, "album": None}))
-
-        # propose surfaces the missing field rather than silently producing
-        # a singleton group; the user is told to re-import.
-        with pytest.raises(RuntimeError, match="no group_id"):
-            _propose(lib, ["a.jpg"], album="Album")
-
     def test_rejects_empty_album_name(self, tmp_path):
         lib = make_library(tmp_path, {"a.jpg": {}})
         with pytest.raises(ValueError, match="non-empty"):
@@ -156,6 +143,25 @@ class TestAlbumIdentity:
 
         # The second photo has no album until the agent chooses one
         assert _album_id(lib, "b.jpg") is None
+
+    def test_commands_at_the_same_time_make_one_album(self, tmp_path):
+        names = [f"{i}.jpg" for i in range(5)]
+        lib = make_library(tmp_path, {name: {} for name in names})
+        start = Barrier(len(names))
+
+        def propose_christmas(name: str) -> bool:
+            start.wait()
+            try:
+                _propose(lib, [name], album="Christmas")
+            except ValueError:
+                return False
+            return True
+
+        with ThreadPoolExecutor(len(names)) as pool:
+            succeeded = list(pool.map(propose_christmas, names))
+
+        # The first command takes the name, and the others must choose
+        assert succeeded.count(True) == 1
 
     def test_name_of_an_imported_album_is_taken(self, tmp_path):
         lib = make_library(tmp_path, {"a.jpg": {"album": "Italy"}, "b.jpg": {}})

@@ -2,7 +2,7 @@
 Integration test for the emit → propose → export chain when two members of
 one logical group share an extension (e.g. an original HEIC + its edited
 variant). This is the case the original ``_disambiguate`` ``_N`` suffix
-was for; the new contract (records carry ``group_id``, filenames are
+was for; the new contract (records carry ``photo_id``, filenames are
 independently unique) must preserve group identity all the way through
 to the export.
 

@@ -7,10 +7,9 @@ from dataclasses import dataclass
 
 
 # Working-library directory + file names. Every reader and writer of the
-# working library goes through ``utils/library.py`` (path helpers) and
-# ``utils/record.py`` (I/O), which reference these constants.
+# working library goes through ``stores/``, which references these constants.
 RECORDS_DIR = ".pixelkasten"
-RECORD_SUFFIX = ".pk.json"
+DATABASE = "library.db"
 EMBEDDINGS_NPY = "embeddings.npy"
 EMBEDDINGS_PATHS_JSON = "embeddings.paths.json"
 

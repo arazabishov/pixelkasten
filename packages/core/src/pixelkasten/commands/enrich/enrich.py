@@ -51,6 +51,6 @@ def enrich(options: EnrichOptions, progress: Callable = noop_progress) -> Enrich
 
     if not options.dry_run:
         # Single point of disk mutation: write locations into records, save embeddings.
-        emit(library, state, progress)
+        emit(library, state)
 
     return state

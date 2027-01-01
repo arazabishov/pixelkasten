@@ -8,25 +8,23 @@ enrich re-derives everything from scratch every run.
 """
 
 import os
-from collections.abc import Callable
 
 import numpy as np
 
 from pixelkasten.commands.enrich.types import Enrich
 from pixelkasten.types import Status
+from pixelkasten.stores.database import open_database
 from pixelkasten.stores.embeddings import write_embeddings
-from pixelkasten.stores.record import write_record
 
 
-def emit(library: str, state: Enrich, progress: Callable) -> None:
-    """Persist records geocode located, then overwrite the embeddings store."""
+def emit(library: str, state: Enrich) -> None:
+    """Persist the locations from geocode, then overwrite the embeddings store."""
     # geocode set `location` on every geo-bearing entry; persist those.
-    located = [entry for entry in state.entries if entry.location is not None]
-    with progress("Writing locations", len(located)) as tick:
-        for i, entry in enumerate(located):
-            entry.record.location = entry.location
-            write_record(entry.record)
-            tick(i + 1)
+    located = [{**e.location, "name": e.record.name} for e in state.entries if e.location]
+    query = "UPDATE files SET city = :city, region = :region, country = :country WHERE name = :name"
+
+    with open_database(library) as db:
+        db.executemany(query, located)
 
     # Overwrite the embeddings store with this run's successful embeddings. Skipped
     # when empty (no entries, or all failed per-item — a hard CLIP failure aborts

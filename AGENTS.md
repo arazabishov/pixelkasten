@@ -1,15 +1,15 @@
 # AGENTS.md
 
-The core objective of this tool is to help organize a photo library. The `pixelkasten import` command normalizes a messy source — either a Google Takeout export (`--from-takeout`, matches JSON sidecars and writes timestamps + geo into copies via exiftool) or an archive of media files (`--from-archive`) — into a **working library**: a flat directory of GUID-named copies plus per-asset records under `.pixelkasten/`. From there, the rest of the toolbox (`enrich`, `caption`, `similar`, `cluster`, `propose`, `export --to`) lets a user (or an LLM agent driving the toolbox) enrich records with location/embeddings/captions, query the library, decide album assignments, and export a final organized photo library.
+The core objective of this tool is to help organize a photo library. The `pixelkasten import` command normalizes a messy source — either a Google Takeout export (`--from-takeout`, matches JSON sidecars and writes timestamps + geo into copies via exiftool) or an archive of media files (`--from-archive`) — into a **working library**: a flat directory of GUID-named copies plus a SQLite database with a record for each of them, under `.pixelkasten/`. From there, the rest of the toolbox (`enrich`, `caption`, `similar`, `cluster`, `propose`, `export --to`) lets a user (or an LLM agent driving the toolbox) enrich records with location/embeddings/captions, query the library, decide album assignments, and export a final organized photo library.
 
 ## Terminology
 
-Two unrelated file types are easy to confuse, and earlier versions of the codebase used "sidecar" for both. The codebase now keeps them strictly distinct:
+Two unrelated things are easy to confuse, and earlier versions of the codebase used "sidecar" for both. The codebase now keeps them strictly distinct:
 
 - **Sidecar** — Google Takeout's per-asset `.json` files. Read-only input to `import`. Parsed by `stores/sidecar.py:read_sidecar()`. Represented in `IngestEntry.sidecar` as a `SidecarMatch` dataclass holding the matched path + confidence score.
-- **Record** — pixelkasten's `.pk.json` files in `<library>/.pixelkasten/`. Canonical per-asset state across the lifecycle: written by `emit`, enriched by `enrich`/`caption`/`propose`, read by `export`. The constants are `RECORDS_DIR` and `RECORD_SUFFIX` in `configuration.py`; everything else lives in `stores/record/` — the `Record` model (in `types.py`), plus `read_record`, `write_record`, the path helpers (`records_dir`, `record_path`), and `records_dir_home` (walks up from any file to find its enclosing library) in `record.py`.
+- **Record** — what the library knows about one media file: a row of the `records` view in the library's database, `<library>/.pixelkasten/library.db`. Canonical per-asset state across the lifecycle: written by `emit`, enriched by `enrich`/`caption`/`propose`, read by `export`. The constants are `RECORDS_DIR` and `DATABASE` in `configuration.py`; `stores/database.py` has the schema and opens the database; the rest lives in `stores/record/` — the `Record` model (in `types.py`), plus `read_record`, `read_records`, and `records_dir_home` (walks up from any file to find its enclosing library) in `record.py`.
 
-Files that end in `.pk.json` are records. Files that Google wrote are sidecars. The word never refers to both in code or docs.
+Rows in the library's database are records. Files that Google wrote are sidecars. The word never refers to both in code or docs.
 
 ## Guiding principles
 
@@ -55,7 +55,7 @@ A simple `core/` and `cli/` directory split inside one package would not be enou
 
 ```
 packages/core/src/pixelkasten/
-  configuration.py    # IngestOptions, EnrichOptions, ExportOptions, ProposeOptions + RECORDS_DIR / RECORD_SUFFIX / EMBEDDINGS_* constants
+  configuration.py    # IngestOptions, EnrichOptions, ExportOptions, ProposeOptions + RECORDS_DIR / DATABASE / EMBEDDINGS_* constants
   types.py            # Status enum — types shared across command pipelines
   handlers/           # format-specific metadata handlers (EXIF, QuickTime, shared)
   commands/           # user-facing operations
@@ -69,8 +69,9 @@ packages/core/src/pixelkasten/
   tools/              # wrappers around external tools & services (installed/loaded separately)
     exiftool.py ffmpeg.py ollama.py clip.py
   stores/             # disk I/O for the working library's artifacts (its model + persistence)
-    record/           # the per-asset .pk.json record
-      record.py       # read_record / write_record + path helpers (records_dir, record_path, records_dir_home)
+    database.py       # the library's SQLite database: schema, create_database / open_database
+    record/           # what the library knows about one media file
+      record.py       # read_record / read_records + records_dir_home (finds the library of a file)
       types.py        # Record + Album models
     library/          # working-library walk shared by enrich + export
       library.py      # read_library (the walk)
@@ -82,7 +83,7 @@ packages/core/src/pixelkasten/
     dates.py pil.py progress.py
 ```
 
-Commands live under `commands/`. Multi-stage commands use a package: `ingest` has its orchestrator in `commands/ingest/ingest.py` and stages under `commands/ingest/stages/`; `enrich` and `export` follow the same shape (orchestrator + `types.py` + `stages/`) and share their working-library walk via `stores/library` — `read_library` returns typed library entries with a media path and parsed `Record` plus the files/records that didn't pair, and each command maps those entries onto its own state type. The remaining commands — `caption`, `cluster`, `propose`, `similar` — are single-file modules. The Python module is named `ingest` (not `import`) because `import` is a reserved keyword; the CLI command name `pixelkasten import` is independent of the Python module name. Wrappers around external tools and services (`exiftool`, `ffmpeg`, `ollama`, `clip`) live under `tools/`; the disk I/O for the working library's artifacts (its `Record`/`Library` models + persistence) lives under `stores/`; generic domain-free helpers (including pure validation like `album`) live under `utils/`.
+Commands live under `commands/`. Multi-stage commands use a package: `ingest` has its orchestrator in `commands/ingest/ingest.py` and stages under `commands/ingest/stages/`; `enrich` and `export` follow the same shape (orchestrator + `types.py` + `stages/`) and share their working-library walk via `stores/library` — `read_library` returns typed library entries with a media path and its `Record` plus the files/records that didn't pair, and each command maps those entries onto its own state type. The remaining commands — `caption`, `cluster`, `propose`, `similar` — are single-file modules. The Python module is named `ingest` (not `import`) because `import` is a reserved keyword; the CLI command name `pixelkasten import` is independent of the Python module name. Wrappers around external tools and services (`exiftool`, `ffmpeg`, `ollama`, `clip`) live under `tools/`; the disk I/O for the working library's artifacts (its `Record`/`Library` models + persistence) lives under `stores/`, but a SQL statement that only one command needs stays in that command; generic domain-free helpers (including pure validation like `album`) live under `utils/`.
 
 ### Import pipeline
 
@@ -96,8 +97,8 @@ scan → link → dedupe → reconcile → group → emit
 - `link` matches each media file to its Google Takeout sidecar (Takeout mode only). Archive mode short-circuits the matching but still populates `source`: files in subfolders become `Source(type="album", folder=<parent path>)`, files at the source root stay `Source(type="loose")`. Folder names propagate as album hints for the agent and the export. Each folder is its own album, so two folders with the same name stay two albums. In Takeout mode, `folder` is the folder name alone, because a large Takeout comes in parts and each part repeats the album folder.
 - `dedupe` hashes files and keeps unique files. In both modes, an identical-content group containing both `album` and `loose` entries retains every copy of the type selected by `--prefer` (default: `album`) and omits the other type from the working library. Uniform all-album or all-loose groups retain every copy, preserving cross-album / cross-folder organization and also retaining identical loose files at an archive's source root. `DedupeResult.DELETE` means omission from the output, never deletion of a source file. `--skip-dedupe` bypasses this filtering.
 - `reconcile` reads disk EXIF, compares with sidecar data (when present), and queues `write_tags` for any metadata missing from disk. Always runs.
-- `group` assigns a `group_id` (uuid4 hex) to each keeper so downstream commands (`propose`, `export`) can fan out album decisions across one logical asset's files. Takeout mode buckets by shared sidecar — Live Photo image+video, edited variants, and Motion Photos all share a sidecar in Takeout. Archive mode buckets by `(directory, stem)` where `stem` is the literal `basename-without-extension`; Live Photo image+video and RAW+JPEG captures group via shared stem. Edit pairs aren't recognized in archive mode — filename conventions like `-edited` don't generalize across sources. Use `--from-takeout` for Takeout content to get edit pairing via sidecars.
-- `emit` writes the working library: `<dst>/<file_id>.<ext>` for each file (a fresh uuid4 hex per file — filenames are independently unique), `<dst>/.pixelkasten/<filename>.pk.json` for the record. The record carries the entry's `group_id` so downstream commands (`propose`, `export`) recover group membership from records rather than filenames. In Takeout mode, queued `write_tags` are applied via exiftool to the destination copy. Unsupported file formats are skipped (not emitted).
+- `group` assigns a `group_id` (uuid4 hex) to each keeper, and the files of one group become one photo in the library, so an album decision covers all files of one logical asset. Takeout mode buckets by shared sidecar — Live Photo image+video, edited variants, and Motion Photos all share a sidecar in Takeout. Archive mode buckets by `(directory, stem)` where `stem` is the literal `basename-without-extension`; Live Photo image+video and RAW+JPEG captures group via shared stem. Edit pairs aren't recognized in archive mode — filename conventions like `-edited` don't generalize across sources. Use `--from-takeout` for Takeout content to get edit pairing via sidecars.
+- `emit` writes the working library: `<dst>/<file_id>.<ext>` for each file (a fresh uuid4 hex per file — filenames are independently unique), and its record in `<dst>/.pixelkasten/library.db`. The entry's `group_id` becomes the `photo_id`, so downstream commands (`propose`, `export`) recover group membership from records rather than filenames. Each record is saved right after its file is copied, so an import that stops leaves a library with the files copied so far. In Takeout mode, queued `write_tags` are applied via exiftool to the destination copy. Unsupported file formats are skipped (not emitted).
 
 Each run is a full run: there is no checkpoint or resume.
 
@@ -109,50 +110,43 @@ The link stage is complex enough to have its own documentation; see `docs/takeou
 <destination>/
   3f2a1b8cdef01234567890abcdef01230.heic   # one file (unique uuid4 hex stem)
   9d7e4f02ab12c34d5e67f89012345678.mov     # group sibling — different filename,
-                                           # same group_id in its record
+                                           # same photo_id in its record
   bbe90b6fd17f468c86da78ab484fd469.jpg     # singleton
   ...
   .pixelkasten/
-    3f2a1b8cdef01234567890abcdef01230.heic.pk.json
-    9d7e4f02ab12c34d5e67f89012345678.mov.pk.json
-    bbe90b6fd17f468c86da78ab484fd469.jpg.pk.json
-    report.csv                                       # per-file CSV summary of the run
+    library.db                             # the records (SQLite)
+    report.csv                             # per-file CSV summary of the run
 ```
 
-Filenames are independent uuid4 hex strings — even members of the same logical group don't share a stem. Group membership lives in each record's `group_id` field. This makes filename collisions impossible by construction (no `_N` suffixes) and lets group siblings share an extension cleanly (an HEIC + its `-edited.heic` variant from Takeout both land as their own uuid-named files with one shared `group_id`).
+Filenames are independent uuid4 hex strings — even members of the same logical group don't share a stem. Group membership lives in each record's `photo_id`. This makes filename collisions impossible by construction (no `_N` suffixes) and lets group siblings share an extension cleanly (an HEIC + its `-edited.heic` variant from Takeout both land as their own uuid-named files with one shared `photo_id`).
 
-### Record schema
+### Database schema
 
-The record grows across the lifecycle. Each command writes specific fields; downstream commands consume them.
+`stores/database.py` has the schema of `library.db`. It has three tables:
 
-At **import** time, every `.pk.json` carries exactly five fields:
+- `albums`: the folders from the import and the albums from `propose`. Two albums can have the same name, so the ID tells them apart.
+- `photos`: one row for each logical asset (Live Photo image + video, edited variant), with its album from the import and its proposed album. The files of a photo always go to one album, because the album belongs to the photo.
+- `files`: one row for each media file.
 
-```json
-{
-  "dates": ["2024-06-01T14:30:22"],
-  "geo": {"latitude": 52.52, "longitude": 13.40, "altitude": 34.0},
-  "album": "Wedding 2019",
-  "album_id": "9f1c7de2a4b85f0c8e3d6a7b1c2d3e4f",
-  "group_id": "3f2a1b8cdef01234567890abcdef0123"
-}
-```
+To read, use the `records` view. It has one row for each file, and a proposed album wins over the album from the import:
 
-- `dates`: ordered ISO-format dates from `entry.metadata.dates`; `dates[0]` is used for export naming. Reconcile collects native EXIF/QuickTime metadata dates and filesystem creation/modification fallbacks, and prepends the Takeout sidecar timestamp when the native primary timestamp is missing. A date that does not exist, such as `0000:00:00 00:00:00`, counts as missing. Filesystem dates are not confirmed capture dates. Import can emit `[]` when no usable date is available; `Record.first_date()` makes export fail on an empty list.
-- `geo`: object or `null`.
-- `album`: source-folder name for Takeout album entries or the immediate parent folder name for nested archive files; `null` for loose entries, including root-level archive files.
-- `album_id`: hex ID shared by all files of one album; `null` for loose entries. Two albums can have the same name, so `export` groups by the ID. Libraries from before album IDs have only the name, and there the name is the ID.
-- `group_id`: uuid4 hex shared by all members of one logical asset (Live Photo image + video, edited variant). `propose` and `export` use this to find siblings of a given file.
-
-Subsequent commands add fields without modifying the originals:
-
-| Field | Written by | Shape |
+| Column | Written by | Value |
 |---|---|---|
-| `location` | `enrich` (reverse geocode) | `{"city": "Berlin", "region": "Berlin", "country": "DE"}` or `null` |
-| `caption` | `caption` (VLM) | one short string, or absent |
-| `proposed_album` | `propose` | name of the album the agent chose, or absent |
-| `proposed_album_id` | `propose` | hex ID shared by all files of that album, or absent |
+| `name` | `import` | filename in the library |
+| `photo_id` | `import` | uuid4 hex shared by all files of one photo |
+| `date` | `import` | such as `2024-06-01 14:30:22`, or `NULL` |
+| `latitude`, `longitude`, `altitude` | `import` | signed decimal degrees and meters, or `NULL` |
+| `city`, `region`, `country` | `enrich` (reverse geocode) | such as `Berlin`, `Berlin`, `DE`, or `NULL` |
+| `caption` | `caption` (VLM) | one short string, or `NULL` |
+| `album_id`, `album` | `import`, `propose` | ID and name of the album for the export; `NULL` for loose files |
+| `proposed_album_id` | `propose` | ID of the album the agent chose, or `NULL` |
 
-Fields can be absent. Consumers should tolerate missing keys (use `jq`'s `// empty` or `// null`).
+- `date` is used for export naming. Reconcile collects native EXIF/QuickTime metadata dates and filesystem creation/modification fallbacks, puts the Takeout sidecar timestamp first when the native primary timestamp is missing, and `emit` saves the first date. A date that does not exist, such as `0000:00:00 00:00:00`, counts as missing. Filesystem dates are not confirmed capture dates. When there is no usable date, `Record.require_date()` makes export fail. The text has the format of SQLite's own date functions, so a query can compare it with `datetime(...)`.
+- An album from the import has the name of the Takeout album folder, or of the immediate parent folder in an archive. Its ID is a hash of the folder, so a second import of the same folder adds to the same album.
+
+Each command updates only its own columns, in a short transaction. Never keep the database open while a model runs or files are copied, because other commands wait for it.
+
+There is no code for libraries from older versions. When the schema changes, the user imports the source again.
 
 ### The toolbox
 
@@ -160,13 +154,13 @@ Beyond `import`, the CLI exposes a small set of commands that the agent (or a hu
 
 | Command | Purpose | Writes to |
 |---|---|---|
-| `pixelkasten enrich <library>` | Bulk reverse-geocode + CLIP embed every asset. Each run is a full run — re-geocodes and re-embeds every asset, overwriting prior output (no resume). | `.pixelkasten/*.pk.json`, `.pixelkasten/embeddings.npy` |
-| `pixelkasten caption <path>` | On-demand VLM caption for one asset. Cached in the record; `--force` to re-caption. | One `.pk.json` record |
+| `pixelkasten enrich <library>` | Bulk reverse-geocode + CLIP embed every asset. Each run is a full run — re-geocodes and re-embeds every asset, overwriting prior output (no resume). | Records, `.pixelkasten/embeddings.npy` |
+| `pixelkasten caption <path>` | On-demand VLM caption for one asset. Cached in the record; `--force` to re-caption. | One record |
 | `pixelkasten similar <path> [--k N]` | k-NN over `embeddings.npy` by cosine. | Stdout (JSON) |
 | `pixelkasten cluster [paths…]` | HDBSCAN over a scoped slice of embeddings. Reads paths from args or stdin. | Stdout (JSON) |
 | `pixelkasten propose [paths…] --album <name>` / `--id <ID>` / `--clear` | Put files and their group siblings into one album. One call is one album, so pass all its files together. `--album` stops when another album has the name: use `--id` to add to that album, or `--new` to make another one. Reads paths from args or stdin. | Records |
 | `pixelkasten check <library>` | Report `proposed_album` conflicts (group members disagreeing) and invalid album names as JSON; exits non-zero when any are found. It does not validate dates or guarantee that `export` will succeed. | Stdout (JSON) |
-| `pixelkasten export <library> --to <dst>` | Export the working library to an organized photo library. Reads records, resolves albums by fallback chain (`proposed_album → album → date-driven year folder`), copies into year/album folders. | Files at `<dst>` |
+| `pixelkasten export <library> --to <dst>` | Export the working library to an organized photo library. Reads records, resolves albums by fallback chain (proposed album → album from the import → date-driven year folder), copies into year/album folders. | Files at `<dst>` |
 
 ### Export library layout
 
@@ -182,7 +176,7 @@ Beyond `import`, the CLI exposes a small set of commands that the agent (or a hu
     20240620-100530-1.jpg                # -N suffix on collision (unrelated assets)
 ```
 
-Every successfully exported file lands in a `<YYYY>/` year folder; `export` requires each paired record's `dates[0]` to be parseable. Import can emit `dates: []`, and `Record.first_date()` raises during planning for those records, before any export copies are written. There is no undated-root fallback.
+Every successfully exported file lands in a `<YYYY>/` year folder; `export` requires a date in each paired record. Import can find no date, and `Record.require_date()` raises during planning for those records, before any export copies are written. There is no undated-root fallback.
 
 Every album gets its own folder, also when two albums have the same name. The one exception is two albums with the same name and the same first day: they share a folder.
 
@@ -190,7 +184,7 @@ The export is regenerable from the working library + record decisions. The worki
 
 ### Agent integration
 
-A sample agent skill file lives at `docs/SKILL.md`. It is not auto-installed — users who want to drive pixelkasten from Claude Code copy or adapt it into their own agent configuration. The agent reads records (via `jq`), runs the toolbox commands on demand, and writes `proposed_album` via `propose`.
+A sample agent skill file lives at `docs/SKILL.md`. It is not auto-installed — users who want to drive pixelkasten from Claude Code copy or adapt it into their own agent configuration. The agent reads records (via the `sqlite3` command), runs the toolbox commands on demand, and proposes albums via `propose`.
 
 ### Handlers
 
@@ -203,6 +197,7 @@ Python 3.12+ and uv are required to run the project. The following must be insta
 - **exiftool** — required for all runs of `import`. Used by `reconcile` (read EXIF) and `emit` (write EXIF in Takeout mode). Install: `brew install exiftool`.
 - **ffmpeg + ffprobe** — required when `enrich` or `caption` touches videos (`.mp4`, `.mov`). Used to extract N evenly-sampled frames. Install: `brew install ffmpeg`.
 - **Ollama** with a vision model (default: `gemma4:e4b`) — required only for `caption`. Run `ollama serve` and `ollama pull gemma4:e4b` once.
+- **sqlite3** (the command-line tool) — required only for the agent, to read the library. macOS has it. On other systems, install it, such as with `apt install sqlite3`. The code itself uses Python's `sqlite3` module.
 
 All Python dependencies (open-clip-torch, scikit-learn, numpy, ollama, reverse_geocoder, pillow-heif, ruff, pytest) are managed by uv. Run `uv sync` to install them. Note that CLIP weights (~890MB) and the reverse_geocoder data file are downloaded on first use and cached locally; thereafter the toolbox operates offline.
 

@@ -15,7 +15,8 @@ import pytest
 
 from helpers import make_library, read_record
 from pixelkasten.commands.enrich import enrich
-from pixelkasten.configuration import EnrichOptions
+from pixelkasten.commands.propose import propose
+from pixelkasten.configuration import EnrichOptions, ProposeOptions
 from pixelkasten.types import Status
 
 
@@ -104,6 +105,23 @@ class TestGeocodeStep:
         mock_rg.assert_called_once_with([(48.8584, 2.2945), (51.48, 0.0)], verbose=False)
         assert read_record(lib, "a.jpg")["city"] == "Paris"
         assert read_record(lib, "b.jpg")["city"] == "Greenwich"
+
+    @patch("reverse_geocoder.search")
+    def test_keeps_an_album_proposed_while_enrich_runs(self, mock_rg, fake_clip, tmp_path):
+        mock_rg.return_value = [{"name": "Berlin", "admin1": "Berlin", "cc": "DE"}]
+        lib = make_library(tmp_path, {"a.jpg": {"latitude": 52.52, "longitude": 13.40}})
+
+        # A large library takes long to embed, so another command can change it meanwhile
+        def propose_and_embed(images: list) -> np.ndarray:
+            propose([os.path.join(lib, "a.jpg")], lib, ProposeOptions(album="Trip"))
+            return np.full((len(images), 768), 0.1, dtype=np.float32)
+
+        fake_clip.side_effect = propose_and_embed
+        enrich(EnrichOptions(library=lib, video_frames=5))
+
+        # The photo has its location, and it still has the album
+        assert _location(lib, "a.jpg") == ("Berlin", "Berlin", "DE")
+        assert read_record(lib, "a.jpg")["proposed_album"] == "Trip"
 
 
 class TestEmbedStep:
@@ -270,7 +288,7 @@ class TestEnrich:
         summary = enrich(EnrichOptions(library=lib, video_frames=5))
 
         # Verify the unmatched record is captured for reporting
-        assert len(summary.unmatched_records) == 1
+        assert [r.name for r in summary.unmatched_records] == ["ghost.jpg"]
 
         # No paired entries -> geocoder is not called
         mock_rg.assert_not_called()

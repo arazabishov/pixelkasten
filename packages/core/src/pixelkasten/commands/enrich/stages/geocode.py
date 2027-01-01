@@ -15,8 +15,9 @@ def geocode(state: Enrich, progress: Callable) -> None:
     coordinates: list[tuple[float, float]] = []
     located: list[EnrichEntry] = []
     for entry in state.entries:
-        if geo := entry.record.geo:
-            coordinates.append((geo["latitude"], geo["longitude"]))
+        latitude, longitude = entry.record.latitude, entry.record.longitude
+        if latitude is not None and longitude is not None:
+            coordinates.append((latitude, longitude))
             located.append(entry)
 
     if not coordinates:

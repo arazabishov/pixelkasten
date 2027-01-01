@@ -14,7 +14,7 @@ via sidecars.
 
 Each bucket gets a fresh uuid4 hex written to entry.group_id. Emit gives
 each file an independent uuid4 stem; group membership lives only in the
-record's group_id field, not in filenames.
+record's photo_id, not in filenames.
 """
 
 import os

@@ -4,12 +4,11 @@ Emit stage — write the working library.
 Per keeper entry:
   1. Compute the target filename: <file_id>.<lowercased_ext>, where
      ``file_id`` is a fresh uuid4 hex per file. Group identity travels in
-     the record (``group_id`` field), not the filename, so filename
+     the record (``photo_id`` field), not the filename, so filename
      collisions inside a working library are impossible by construction.
   2. Copy the source file to <dst>/<filename>.
   3. If write_tags is non-empty, apply them via exiftool on the copy.
-  4. Write a record to <dst>/.pixelkasten/<filename>.pk.json with five
-     fields: dates, geo, album, album_id, group_id.
+  4. Save the record: the file's date and geo, its photo and its album.
 
 Unsupported formats (reconcile marked them SKIPPED) are not emitted. The
 working library only contains files the pipeline can reason about.
@@ -19,13 +18,15 @@ import os
 import shutil
 import uuid
 from collections.abc import Callable
+from dataclasses import asdict
+from datetime import datetime
 
 from pixelkasten.configuration import IngestOptions
 from pixelkasten.commands.ingest.types import Apply, ApplyResult, IngestEntry
 from pixelkasten.types import Status
 from pixelkasten.tools.exiftool import write_metadata
 from pixelkasten.utils.progress import noop_progress
-from pixelkasten.stores.record import Album, Record, record_path, records_dir, write_record
+from pixelkasten.stores.database import create_database, open_database
 
 
 def emit(
@@ -38,11 +39,11 @@ def emit(
         raise ValueError("destination is required for emit")
     destination = options.destination
 
+    create_database(destination)
+
     keepers = [e for e in manifest if e.can_keep()]
     if not keepers:
         return
-
-    os.makedirs(records_dir(destination), exist_ok=True)
 
     with progress("Emitting working library", len(keepers)) as tick:
         for i, entry in enumerate(keepers):
@@ -81,7 +82,7 @@ def _emit_entry(entry: IngestEntry, destination: str) -> Apply:
     if write_tags:
         write_metadata(dest_path, write_tags)
 
-    write_record(_build_record(record_path(destination, dest_name), entry))
+    _save_record(destination, _build_record(dest_name, entry))
 
     return Apply(
         status=Status.PROCESSED,
@@ -90,24 +91,48 @@ def _emit_entry(entry: IngestEntry, destination: str) -> Apply:
     )
 
 
-def _build_record(path: str, entry: IngestEntry) -> Record:
-    """Five-field record: dates, geo, album, album_id, group_id."""
-    dates = list(entry.metadata.dates) if entry.metadata else []
+def _build_record(name: str, entry: IngestEntry) -> dict:
+    """Everything that import knows about the file, as columns of the database."""
+    record = {
+        "name": name,
+        "photo_id": entry.group_id,
+        "date": None,
+        "latitude": None,
+        "longitude": None,
+        "altitude": None,
+        "album_id": None,
+        "album": None,
+    }
 
-    geo = None
+    if entry.metadata and entry.metadata.dates:
+        # The format of SQLite's own date functions, so that queries can compare both
+        record["date"] = str(datetime.fromisoformat(entry.metadata.dates[0]))
+
     if entry.metadata and entry.metadata.geo:
-        g = entry.metadata.geo
-        geo = {
-            "latitude": g.latitude,
-            "longitude": g.longitude,
-            "altitude": g.altitude,
-        }
+        record.update(asdict(entry.metadata.geo))
 
-    album = _make_album(entry.source.folder) if entry.source.folder else None
+    if entry.source.folder:
+        # Hash the folder, so that all photos of one album get the same ID
+        record["album_id"] = uuid.uuid5(uuid.NAMESPACE_URL, entry.source.folder).hex
+        record["album"] = os.path.basename(entry.source.folder)
 
-    return Record(path=path, dates=dates, geo=geo, album=album, group_id=entry.group_id)
+    return record
 
 
-def _make_album(folder: str) -> Album:
-    """Hash the folder, so that all photos of one album get the same ID."""
-    return Album(id=uuid.uuid5(uuid.NAMESPACE_URL, folder).hex, name=os.path.basename(folder))
+def _save_record(library: str, record: dict) -> None:
+    """Save the file, and also its photo and its album when no other file made them yet."""
+    with open_database(library) as db:
+        if record["album_id"]:
+            db.execute("INSERT OR IGNORE INTO albums (id, name) VALUES (:album_id, :album)", record)
+
+        db.execute(
+            "INSERT OR IGNORE INTO photos (id, import_album_id) VALUES (:photo_id, :album_id)",
+            record,
+        )
+        db.execute(
+            """
+            INSERT INTO files (name, photo_id, date, latitude, longitude, altitude)
+            VALUES (:name, :photo_id, :date, :latitude, :longitude, :altitude)
+            """,
+            record,
+        )

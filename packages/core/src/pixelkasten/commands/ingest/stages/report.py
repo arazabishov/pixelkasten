@@ -7,8 +7,7 @@ Ported from packages/core/src/core/report.js. Uses Python stdlib csv module.
 import csv
 import os
 
-from pixelkasten.configuration import IngestOptions
-from pixelkasten.stores.record import records_dir
+from pixelkasten.configuration import RECORDS_DIR, IngestOptions
 from pixelkasten.commands.ingest.types import ApplyResult, DedupeResult, IngestEntry
 from pixelkasten.types import Status
 
@@ -19,7 +18,7 @@ def report(manifest: list[IngestEntry], options: IngestOptions) -> str:
 
     Columns: media, metadata, confidence, status, reason. Paths are
     relative to the source directory. Lives under ``.pixelkasten/`` next
-    to the per-asset records — it's metadata about the run, not a media
+    to the database — it's metadata about the run, not a media
     artifact, so it shouldn't sit next to media files.
 
     Returns the path to the written report file.
@@ -27,7 +26,7 @@ def report(manifest: list[IngestEntry], options: IngestOptions) -> str:
     if options.destination is None:
         raise ValueError("destination is required for report")
 
-    rdir = records_dir(options.destination)
+    rdir = os.path.join(options.destination, RECORDS_DIR)
     os.makedirs(rdir, exist_ok=True)
     report_path = os.path.join(rdir, "report.csv")
 

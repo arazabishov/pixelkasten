@@ -17,7 +17,7 @@ class ExportEntry:
     # top-level media file in the working library
     media: str
 
-    # parsed .pk.json record for the media file
+    # record of the media file
     record: Record
 
     # relative destination path, set by `plan` (None until planned)
@@ -48,7 +48,7 @@ class Group:
 
     def min_date(self) -> datetime:
         """Earliest primary date across all members; raises if any is undated."""
-        return min(e.record.first_date() for e in self.entries)
+        return min(e.record.require_date() for e in self.entries)
 
 
 @dataclass
@@ -75,5 +75,5 @@ class Export:
         (image + video, edited variants) export to one album together."""
         buckets: dict[str, list[ExportEntry]] = {}
         for entry in self.entries:
-            buckets.setdefault(entry.record.require_group_id(), []).append(entry)
+            buckets.setdefault(entry.record.photo_id, []).append(entry)
         return [Group(id=group_id, entries=entries) for group_id, entries in buckets.items()]

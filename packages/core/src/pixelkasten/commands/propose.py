@@ -1,66 +1,58 @@
 """
-Put photos into an album: write ``proposed_album`` to their records.
+Put photos into an album.
 
 The agent calls ``propose`` once for each album, with all its photos, so one call is
 one album. Every photo gets the same album ID, and ``export`` groups by that ID, because
-two albums can share a name. Files under the same ``group_id`` always update together.
+two albums can share a name. The album belongs to the photo, so all its files, such as
+the image and the video of a Live Photo, move together.
 """
 
 import os
+import sqlite3
 import uuid
 
 from pixelkasten.utils.album import check_album_name
-from pixelkasten.stores.record import Album, Record, read_record, write_record
-from pixelkasten.stores.record import record_path, records_dir
-from pixelkasten.configuration import RECORD_SUFFIX, ProposeOptions
+from pixelkasten.stores.database import open_database
+from pixelkasten.stores.record import Album, read_record
+from pixelkasten.configuration import ProposeOptions
 
 
 def propose(paths: list[str], library: str, options: ProposeOptions) -> Album | None:
-    """Put the files and their group siblings into one album; return that album."""
-    own_record_paths = [record_path(library, os.path.basename(path)) for path in paths]
-    own_records = [read_record(path) for path in own_record_paths]
-    own_groups = {r.require_group_id() for r in own_records}
+    """Put the photos of these files into one album; return that album."""
+    with open_database(library) as db:
+        # Lock the database now, so that no other command takes the name before the save
+        db.execute("BEGIN IMMEDIATE")
 
-    all_records = _read_records(library)
-    album = _choose_album(all_records, options)
+        photo_ids = {read_record(db, os.path.basename(path)).photo_id for path in paths}
+        album = _choose_album(db, options)
 
-    for record in all_records:
-        if record.group_id in own_groups:
-            record.proposed_album = album
-            write_record(record)
+        album_id = album.id if album else None
+        rows = [(album_id, photo_id) for photo_id in photo_ids]
+        db.executemany("UPDATE photos SET proposed_album_id = ? WHERE id = ?", rows)
 
     return album
 
 
-def _read_records(library: str) -> list[Record]:
-    rdir = records_dir(library)
-    names = [n for n in sorted(os.listdir(rdir)) if n.endswith(RECORD_SUFFIX)]
-
-    return [read_record(os.path.join(rdir, n)) for n in names]
-
-
-def _choose_album(records: list[Record], options: ProposeOptions) -> Album | None:
+def _choose_album(db: sqlite3.Connection, options: ProposeOptions) -> Album | None:
     """An existing album for an ID, a new one for a name, or None to clear the proposal."""
     if options.album_id is not None:
-        return _find_album(records, options.album_id)
+        return _find_album(db, options.album_id)
     if options.album is not None:
-        return _make_album(records, options.album, options.new)
+        return _make_album(db, options.album, options.new)
 
     return None
 
 
-def _find_album(records: list[Record], album_id: str) -> Album:
+def _find_album(db: sqlite3.Connection, album_id: str) -> Album:
     """Find an existing album. An unknown ID raises, so that a typo never makes a new album."""
-    albums = (r.target_album() for r in records)
-    album = next((a for a in albums if a and a.id == album_id), None)
-
-    if album is None:
+    row = db.execute("SELECT album FROM records WHERE album_id = ?", (album_id,)).fetchone()
+    if row is None:
         raise ValueError(f"No album has the ID {album_id!r}.")
 
-    return album
+    return Album(id=album_id, name=row["album"])
 
 
-def _make_album(records: list[Record], name: str, new: bool) -> Album:
+def _make_album(db: sqlite3.Connection, name: str, new: bool) -> Album:
     """Make an album with this name.
 
     A name that an album already has raises unless ``new`` is set, because only the agent
@@ -68,33 +60,40 @@ def _make_album(records: list[Record], name: str, new: bool) -> Album:
     """
     _check_album_name(name)
 
-    albums = {r.target_album() for r in records}
-    taken = [a for a in albums if a and a.name == name]
+    if not new:
+        _check_name_is_free(db, name)
 
-    if taken and not new:
-        raise ValueError(_explain_choice(records, name, taken))
+    album = Album(id=uuid.uuid4().hex, name=name)
+    db.execute("INSERT INTO albums (id, name) VALUES (?, ?)", (album.id, album.name))
 
-    return Album(id=uuid.uuid4().hex, name=name)
+    return album
 
 
 def _check_album_name(album: str) -> None:
     if album.lower() == "null":
-        raise ValueError("'null' is reserved; use --clear to remove proposed_album.")
+        raise ValueError("'null' is reserved; use --clear to remove the proposed album.")
     if not check_album_name(album):
         raise ValueError(f"Invalid album name {album!r}: non-empty, no separators/control chars.")
 
 
-def _explain_choice(records: list[Record], name: str, albums: list[Album]) -> str:
-    """List the albums with this name, oldest first, so that the agent can choose."""
-    choices = "\n".join(sorted(_describe(records, album) for album in albums))
+def _check_name_is_free(db: sqlite3.Connection, name: str) -> None:
+    """Raise when an album has this name, and list these albums, so that the agent can choose."""
+    query = """
+        SELECT
+          album_id,
+          coalesce(min(date), 'no date') AS first,
+          coalesce(max(date), 'no date') AS last
+        FROM records
+        WHERE album = ?
+        GROUP BY album_id
+        ORDER BY first, last
+    """
+    taken = db.execute(query, (name,)).fetchall()
+    if not taken:
+        return
 
-    return (
+    choices = "\n".join(f"  {a['first']} to {a['last']}, ID {a['album_id']}" for a in taken)
+    raise ValueError(
         f"The name {name!r} is taken:\n{choices}\n"
         "Use --id to add the files to that album, or --new to make another one with this name."
     )
-
-
-def _describe(records: list[Record], album: Album) -> str:
-    """The album's first and last date, and its ID."""
-    dates = [r.first_date() for r in records if r.target_album() == album and r.dates]
-    return f"  {min(dates, default='no date')} to {max(dates, default='no date')}, ID {album.id}"

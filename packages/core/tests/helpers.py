@@ -4,11 +4,11 @@ Tests build and read a library with ``make_library`` and ``read_record``, so tha
 not have to know how it is stored.
 """
 
-import json
-import os
+import sqlite3
 from pathlib import Path
 
 from pixelkasten.configuration import IngestOptions
+from pixelkasten.stores.database import create_database, open_database
 from pixelkasten.utils.progress import noop_progress
 
 
@@ -39,54 +39,50 @@ def make_library(tmp_path: Path, records: dict[str, dict]) -> str:
     the same ``photo_id`` are one photo, and albums with the same name are one album, unless
     they have different IDs.
     """
-    library = tmp_path / "lib"
-    (library / ".pixelkasten").mkdir(parents=True)
+    library = str(tmp_path / "lib")
+    create_database(library)
 
-    for name, record in records.items():
-        (library / name).write_bytes(b"\xff")
+    with open_database(library) as db:
+        for name, record in records.items():
+            (tmp_path / "lib" / name).write_bytes(b"\xff")
 
-        raw = {
-            "dates": [record["date"]] if "date" in record else [],
-            "geo": _pick(record, "latitude", "longitude", "altitude"),
-            "album": record.get("album"),
-            "album_id": record.get("album_id", record.get("album")),
-            "group_id": record.get("photo_id", name),
-            "location": _pick(record, "city", "region", "country"),
-            "caption": record.get("caption"),
-            "proposed_album": record.get("proposed_album"),
-            "proposed_album_id": record.get("proposed_album_id", record.get("proposed_album")),
-        }
-        (library / ".pixelkasten" / f"{name}.pk.json").write_text(json.dumps(raw))
+            album_id = _insert_album(db, record, "album")
+            proposed_album_id = _insert_album(db, record, "proposed_album")
 
-    return str(library)
+            photo_id = record.get("photo_id", name)
+            photo = (photo_id, album_id, proposed_album_id)
+            db.execute("INSERT OR IGNORE INTO photos VALUES (?, ?, ?)", photo)
+
+            fields = "date latitude longitude altitude city region country caption".split()
+            file = (name, photo_id, *(record.get(field) for field in fields))
+            db.execute("INSERT INTO files VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", file)
+
+    return library
 
 
 def read_record(library: str, name: str) -> dict:
     """Return everything that the library knows about one media file."""
-    with open(os.path.join(library, ".pixelkasten", f"{name}.pk.json")) as f:
-        raw = json.load(f)
-
-    geo = raw["geo"] or {}
-    location = raw.get("location") or {}
-
-    return {
-        "date": next(iter(raw["dates"]), None),
-        "latitude": geo.get("latitude"),
-        "longitude": geo.get("longitude"),
-        "altitude": geo.get("altitude"),
-        "city": location.get("city"),
-        "region": location.get("region"),
-        "country": location.get("country"),
-        "caption": raw.get("caption"),
-        "photo_id": raw["group_id"],
-        "album": raw["album"],
-        "album_id": raw["album_id"],
-        "proposed_album": raw.get("proposed_album"),
-        "proposed_album_id": raw.get("proposed_album_id"),
-    }
+    query = """
+        SELECT
+          files.*,
+          imported.id AS album_id,
+          imported.name AS album,
+          proposed.id AS proposed_album_id,
+          proposed.name AS proposed_album
+        FROM files
+        JOIN photos ON photos.id = files.photo_id
+        LEFT JOIN albums AS imported ON imported.id = photos.import_album_id
+        LEFT JOIN albums AS proposed ON proposed.id = photos.proposed_album_id
+        WHERE files.name = ?
+    """
+    with open_database(library) as db:
+        return dict(db.execute(query, (name,)).fetchone())
 
 
-def _pick(record: dict, *fields: str) -> dict | None:
-    """Return these fields as their own object, or None when the record has none of them."""
-    picked = {field: record.get(field) for field in fields}
-    return picked if any(value is not None for value in picked.values()) else None
+def _insert_album(db: sqlite3.Connection, record: dict, field: str) -> str | None:
+    """Add the album of this field and return its ID. Without an ID, the name is the ID."""
+    album_id = record.get(f"{field}_id", record.get(field))
+    if album_id:
+        db.execute("INSERT OR IGNORE INTO albums VALUES (?, ?)", (album_id, record[field]))
+
+    return album_id

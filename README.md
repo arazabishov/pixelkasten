@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/arazabishov/pixelkasten/actions/workflows/ci.yml/badge.svg)](https://github.com/arazabishov/pixelkasten/actions/workflows/ci.yml)
 
-PixelKasten helps you organize your photo library. It normalizes a messy source — a Google Takeout export or a media archive — into a metadata-enriched **working library** of UUID-named copies and per-asset records. From there, you can either export straight to an organized photo library, or hand the working library off to an LLM agent (Claude Code, etc.) that proposes album assignments through conversation with you.
+PixelKasten helps you organize your photo library. It normalizes a messy source — a Google Takeout export or a media archive — into a metadata-enriched **working library** of UUID-named copies and a database with a record for each of them. From there, you can either export straight to an organized photo library, or hand the working library off to an LLM agent (Claude Code, etc.) that proposes album assignments through conversation with you.
 
 If you've ever tried to make sense of a Google Photos Takeout export, you know the pain: photos scattered across directories, timestamps and GPS coordinates trapped in `.json` sidecar files, and filenames truncated in ways that make matching surprisingly difficult. PixelKasten handles that. And if you just have a folder of photos you want organized, no Takeout involved, it can do that too.
 
@@ -33,7 +33,7 @@ Import resolves duplicates by content hash unless `--skip-dedupe` is set. Unique
 
 ## Quick start — with an LLM agent
 
-The agent (Claude Code, run inside the working library) reads records, asks you 1–2 anchoring questions, runs `caption` / `similar` / `cluster` on demand, and writes `proposed_album` decisions via `propose`. Then `export` produces the final library with your agent's choices baked in.
+The agent (Claude Code, run inside the working library) reads records, asks you 1–2 anchoring questions, runs `caption` / `similar` / `cluster` on demand, and proposes albums via `propose`. Then `export` produces the final library with your agent's choices baked in.
 
 ```bash
 # 1. Normalize
@@ -65,7 +65,7 @@ A sample skill file for Claude Code lives at [`docs/SKILL.md`](docs/SKILL.md). C
 | `pixelkasten check <library>` | Report proposal conflicts and invalid album names; does not validate dates | Stdout (JSON) |
 | `pixelkasten export <library> --to <dst>` | Export the working library to an organized layout | Files at dst |
 
-Read-only operations (listings, EXIF, record fields) use shell tools — `jq`, `find`, `exiftool`, `ls`.
+Read-only operations (listings, EXIF, records) use shell tools — `sqlite3`, `find`, `exiftool`, `ls`.
 
 ## The two libraries
 
@@ -77,12 +77,10 @@ PixelKasten distinguishes a **working library** from an **export library**.
 ~/library/
   3f2a1b8cdef01234567890abcdef01230.heic   # uuid4 hex per file, flat
   9d7e4f02ab12c34d5e67f89012345678.mov     # group sibling — different filename,
-                                           # same group_id in its record
+                                           # same photo_id in its record
   bbe90b6fd17f468c86da78ab484fd469.jpg
   .pixelkasten/
-    3f2a1b8cdef01234567890abcdef01230.heic.pk.json   # per-asset record
-    9d7e4f02ab12c34d5e67f89012345678.mov.pk.json
-    bbe90b6fd17f468c86da78ab484fd469.jpg.pk.json
+    library.db                     # one record for each file (SQLite)
     embeddings.npy                 # CLIP vectors (after `enrich`)
     embeddings.paths.json          # row index → filename
 ```
@@ -99,7 +97,7 @@ PixelKasten distinguishes a **working library** from an **export library**.
     20240620-100530-1.jpg          # -N suffix on collision
 ```
 
-Export requires a non-empty `dates` list with a parseable first date in each record it exports. Import can emit `dates: []` when no usable date is available; export then fails during planning instead of placing an undated file at the root. Dates can come from native EXIF/QuickTime metadata, Takeout sidecar timestamps, or filesystem creation/modification fallbacks; filesystem dates are not confirmed capture dates. `pixelkasten check` reports proposal conflicts and invalid album names, not missing dates.
+Export requires a date in each record it exports. Import can find no usable date; export then fails during planning instead of placing an undated file at the root. Dates can come from native EXIF/QuickTime metadata, Takeout sidecar timestamps, or filesystem creation/modification fallbacks; filesystem dates are not confirmed capture dates. `pixelkasten check` reports proposal conflicts and invalid album names, not missing dates.
 
 You can delete the working library after a satisfactory export. Users who want to keep iterating with the agent keep both.
 
@@ -112,6 +110,7 @@ You can delete the working library after a satisfactory export. Users who want t
 | [ffmpeg](https://ffmpeg.org/) | For video assets in `enrich` and `caption` (`brew install ffmpeg`) |
 | [Ollama](https://ollama.com/) with a vision model | For `caption` only |
 | Claude Code or another agent | For the agent-driven workflow only |
+| `sqlite3` command-line tool | For the agent-driven workflow only (macOS has it) |
 
 Install Python dependencies:
 
@@ -121,4 +120,4 @@ uv sync
 
 ## Architecture and design
 
-See [AGENTS.md](AGENTS.md) for the pipeline shape, record schema, and design conventions. [docs/takeout.md](docs/takeout.md) covers Google Takeout's filename quirks, and [docs/SKILL.md](docs/SKILL.md) is a sample agent skill file for driving the toolbox.
+See [AGENTS.md](AGENTS.md) for the pipeline shape, database schema, and design conventions. [docs/takeout.md](docs/takeout.md) covers Google Takeout's filename quirks, and [docs/SKILL.md](docs/SKILL.md) is a sample agent skill file for driving the toolbox.

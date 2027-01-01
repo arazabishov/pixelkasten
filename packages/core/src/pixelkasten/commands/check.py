@@ -28,7 +28,7 @@ def check(library: str) -> dict:
     records_by_group: dict[str, list[Record]] = {}
 
     for record in records:
-        records_by_group.setdefault(record.require_group_id(), []).append(record)
+        records_by_group.setdefault(record.photo_id, []).append(record)
 
     proposals_by_group: dict[str, set[str]] = {}
     for group_id, group in records_by_group.items():

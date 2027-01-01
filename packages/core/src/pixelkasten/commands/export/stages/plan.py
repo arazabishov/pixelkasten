@@ -13,9 +13,9 @@ def plan(state: Export) -> None:
 
     Two layouts: ``<YYYY>/<YYYYMMDD>-<album>/<name>`` for albumed entries and
     ``<YYYY>/<name>`` for dated loose files, where ``<name>`` is
-    ``<YYYYMMDD-HHMMSS>.<ext>``. Planning requires a parseable first date in
-    every paired record and has no undated fallback. Import may produce
-    empty date lists, which ``first_date`` rejects.
+    ``<YYYYMMDD-HHMMSS>.<ext>``. Planning requires a date in every paired
+    record and has no undated fallback. Import may find no date, which
+    ``require_date`` rejects.
     """
     groups = state.grouped()
 
@@ -28,7 +28,7 @@ def plan(state: Export) -> None:
 
         for entry in group.entries:
             extension = os.path.splitext(entry.media)[1]
-            own_date = entry.record.first_date()
+            own_date = entry.record.require_date()
             name = f"{own_date.strftime('%Y%m%d-%H%M%S')}{extension}"
 
             if album:

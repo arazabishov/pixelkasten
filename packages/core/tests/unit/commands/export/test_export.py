@@ -96,46 +96,6 @@ class TestGroupBehavior:
             os.path.join("2024", "20240601-Vacation", "20240601-143022.mov"),
         ]
 
-    def test_propagates_proposed_album_to_siblings_without_it(self, tmp_path):
-        # One member has proposed_album, the other doesn't — both should
-        # end up in the proposed album folder because they are one photo.
-        photo = {"photo_id": "live", "date": "2024-06-01 14:30:22"}
-        lib = make_library(
-            tmp_path,
-            {
-                "aaaaaa.heic": {**photo, "proposed_album": "Berlin Trip"},
-                "bbbbbb.mov": photo,
-            },
-        )
-        dst = str(tmp_path / "out")
-
-        export(lib, dst, ExportOptions())
-
-        out = _listing(dst)
-
-        # Both files live under the same album folder
-        assert out == [
-            os.path.join("2024", "20240601-Berlin Trip", "20240601-143022.heic"),
-            os.path.join("2024", "20240601-Berlin Trip", "20240601-143022.mov"),
-        ]
-
-    def test_conflict_in_proposed_album_aborts_run(self, tmp_path):
-        photo = {"photo_id": "live", "date": "2024-06-01 14:30:22"}
-        lib = make_library(
-            tmp_path,
-            {
-                "aaaaaa.heic": {**photo, "proposed_album": "Alice's choice"},
-                "bbbbbb.mov": {**photo, "proposed_album": "Bob's choice"},
-            },
-        )
-        dst = str(tmp_path / "out")
-
-        with pytest.raises(RuntimeError, match="disagreement"):
-            export(lib, dst, ExportOptions())
-
-        # Destination was never touched on conflict
-        assert not os.path.exists(dst) or _listing(dst) == []
-
     def test_uses_min_date_across_group_for_album_folder(self, tmp_path):
         # Group members have different dates; folder uses the earliest.
         photo = {"photo_id": "live", "album": "Trip"}

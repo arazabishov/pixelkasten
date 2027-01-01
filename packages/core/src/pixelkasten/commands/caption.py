@@ -1,9 +1,9 @@
 """
 On-demand VLM captioning of one media asset.
 
-``caption()`` looks up the asset's record in ``<library>/.pixelkasten/``,
-runs a local VLM (via Ollama) on the image or on N evenly-sampled frames of
-a video, and writes the resulting caption back to the record. Idempotent:
+``caption()`` looks up the asset's record in the library, runs a local VLM
+(via Ollama) on the image or on N evenly-sampled frames of a video, and
+writes the resulting caption back to the record. Idempotent:
 if ``caption`` is already present in the record and ``force=False``, the
 existing caption is returned without invoking the model.
 """
@@ -13,8 +13,8 @@ import os
 import sys
 
 from pixelkasten.handlers import is_image, is_video
-from pixelkasten.stores.record import read_record, write_record
-from pixelkasten.stores.record import record_path, records_dir_home
+from pixelkasten.stores.database import open_database
+from pixelkasten.stores.record import read_record, records_dir_home
 
 # Inherited convention from earlier discovery passes; balances VLM payload size
 # against caption accuracy on typical mid-resolution sources.
@@ -35,8 +35,10 @@ def caption(
     untouched on failure.
     """
     library = records_dir_home(path)
-    rpath = record_path(library, os.path.basename(path))
-    record = read_record(rpath)
+    name = os.path.basename(path)
+
+    with open_database(library) as db:
+        record = read_record(db, name)
 
     if record.caption and not force:
         return record.caption
@@ -51,11 +53,9 @@ def caption(
         print(f"caption: model returned empty caption for {path}", file=sys.stderr)
         return None
 
-    # The model needs several seconds, and another command can change the record in that time
-    record = read_record(rpath)
-    record.caption = text
+    with open_database(library) as db:
+        db.execute("UPDATE files SET caption = ? WHERE name = ?", (text, name))
 
-    write_record(record)
     return text
 
 

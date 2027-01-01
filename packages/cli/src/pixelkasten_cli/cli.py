@@ -260,7 +260,7 @@ def propose(
     clear: bool = typer.Option(
         False,
         "--clear",
-        help="Remove proposed_album from the files and their group siblings.",
+        help="Remove the proposed album from the files and their group siblings.",
     ),
 ):
     """Put files and their group siblings into one album."""

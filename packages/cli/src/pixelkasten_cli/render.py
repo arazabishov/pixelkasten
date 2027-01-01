@@ -164,10 +164,10 @@ def render_export(console: Console, result: Export, options: ExportOptions) -> N
 def render_propose(console: Console, album: Album | None, paths: list[str]) -> None:
     """One-line confirmation of the album that the files are in now."""
     if album is None:
-        typer.echo(f"cleared proposed_album on {len(paths)} file(s)")
+        typer.echo(f"cleared the proposed album of {len(paths)} file(s)")
         return
 
-    typer.echo(f"set proposed_album={album.name!r} (ID {album.id}) on {len(paths)} file(s)")
+    typer.echo(f"proposed the album {album.name!r} (ID {album.id}) for {len(paths)} file(s)")
 
 
 def render_check(console: Console, report: dict) -> None:

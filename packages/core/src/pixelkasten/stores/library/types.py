@@ -11,12 +11,12 @@ from pixelkasten.stores.record.types import Record
 
 @dataclass
 class LibraryEntry:
-    """A supported media file paired with its parsed record."""
+    """A supported media file paired with its record."""
 
     # top-level media file in the working library
     media: str
 
-    # parsed .pk.json record for the media file
+    # record of the media file
     record: Record
 
 
@@ -24,13 +24,13 @@ class LibraryEntry:
 class Library:
     """The working-library walk, including paired entries and pairing gaps."""
 
-    # media files paired with their parsed records
+    # media files paired with their records
     entries: list[LibraryEntry] = field(default_factory=list)
 
     # supported media with no matching record
     unmatched_media: list[str] = field(default_factory=list)
 
-    # parsed records with no media at the library root
+    # records with no media at the library root
     unmatched_records: list[Record] = field(default_factory=list)
 
     # visible files whose format isn't supported

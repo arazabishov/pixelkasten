@@ -11,7 +11,6 @@ integration suite covers the real exiftool path.
 
 import os
 import re
-from datetime import datetime
 from unittest.mock import patch
 
 from helpers import make_options, read_record
@@ -150,8 +149,8 @@ class TestEmit:
 
         record = _read_entry(dest, manifest[0])
 
-        # All import-time fields are present
-        assert datetime.fromisoformat(record["date"]) == datetime(2024, 6, 1, 14, 30, 22)
+        # All import-time fields are present, and the date has SQLite's own format
+        assert record["date"] == "2024-06-01 14:30:22"
         assert (record["latitude"], record["longitude"]) == (52.52, 13.40)
         assert record["altitude"] == 34.0
         assert record["album"] == "Wedding 2019"

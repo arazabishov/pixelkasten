@@ -5,10 +5,7 @@ Builds working-library record fixtures on disk and asserts the reported
 conflicts and invalid album names.
 """
 
-import json
 import os
-
-import pytest
 
 from helpers import make_library
 from pixelkasten.commands.check import check
@@ -27,24 +24,6 @@ def test_reports_ok_for_a_clean_library(tmp_path):
 
     # A library with agreeing, valid proposals is ready to export
     assert report["ok"] is True
-
-
-def test_reports_conflict_when_group_members_disagree(tmp_path):
-    lib = make_library(
-        tmp_path,
-        {
-            "a.jpg": {"photo_id": "live", "proposed_album": "Alice"},
-            "b.jpg": {"photo_id": "live", "proposed_album": "Bob"},
-        },
-    )
-
-    report = check(lib)
-
-    # The group with two distinct proposals is surfaced
-    assert report["conflicts"] == [{"group_id": "live", "proposals": ["Alice", "Bob"]}]
-
-    # A conflict makes the library not ready
-    assert report["ok"] is False
 
 
 def test_reports_invalid_album_name(tmp_path):
@@ -111,16 +90,3 @@ def test_raises_when_records_directory_is_missing(tmp_path):
 
     # A library with no .pixelkasten/ is a usage error, not an empty report
     assert raised is True
-
-
-def test_raises_when_a_record_is_missing_group_id(tmp_path):
-    lib = tmp_path / "lib"
-    pk = lib / ".pixelkasten"
-    pk.mkdir(parents=True)
-
-    # Pre-1.0 record missing the group_id field
-    (pk / "a.jpg.pk.json").write_text(json.dumps({"proposed_album": "Berlin"}))
-
-    # group_id is an import invariant; check fails loudly rather than bucketing it
-    with pytest.raises(RuntimeError, match="no group_id"):
-        check(str(lib))
