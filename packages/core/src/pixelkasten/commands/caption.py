@@ -51,7 +51,10 @@ def caption(
         print(f"caption: model returned empty caption for {path}", file=sys.stderr)
         return None
 
+    # The model needs several seconds, and another command can change the record in that time
+    record = read_record(rpath)
     record.caption = text
+
     write_record(record)
     return text
 

@@ -64,6 +64,13 @@ def read_record(path: str) -> Record:
 
 
 def write_record(record: Record) -> None:
-    """Serialize ``record`` to its own ``path``."""
-    with open(record.path, "w") as f:
+    """Serialize ``record`` to its own ``path``.
+
+    The new text goes to a temporary file first. So a command that reads the record at the
+    same time never sees half of it, and a crash does not damage the old record.
+    """
+    temp_path = f"{record.path}.{os.getpid()}.tmp"
+    with open(temp_path, "w") as f:
         json.dump(record.to_dict(), f)
+
+    os.replace(temp_path, record.path)

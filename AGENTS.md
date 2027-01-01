@@ -137,7 +137,7 @@ At **import** time, every `.pk.json` carries exactly five fields:
 }
 ```
 
-- `dates`: ordered ISO-format dates from `entry.metadata.dates`; `dates[0]` is used for export naming. Reconcile collects native EXIF/QuickTime metadata dates and filesystem creation/modification fallbacks, and prepends the Takeout sidecar timestamp when the native primary timestamp is missing. Filesystem dates are not confirmed capture dates. Import can emit `[]` when no usable date is available; `Record.first_date()` makes export fail on an empty list.
+- `dates`: ordered ISO-format dates from `entry.metadata.dates`; `dates[0]` is used for export naming. Reconcile collects native EXIF/QuickTime metadata dates and filesystem creation/modification fallbacks, and prepends the Takeout sidecar timestamp when the native primary timestamp is missing. A date that does not exist, such as `0000:00:00 00:00:00`, counts as missing. Filesystem dates are not confirmed capture dates. Import can emit `[]` when no usable date is available; `Record.first_date()` makes export fail on an empty list.
 - `geo`: object or `null`.
 - `album`: source-folder name for Takeout album entries or the immediate parent folder name for nested archive files; `null` for loose entries, including root-level archive files.
 - `album_id`: hex ID shared by all files of one album; `null` for loose entries. Two albums can have the same name, so `export` groups by the ID. Libraries from before album IDs have only the name, and there the name is the ID.

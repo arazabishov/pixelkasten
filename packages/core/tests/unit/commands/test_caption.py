@@ -7,6 +7,8 @@ from unittest.mock import patch
 from PIL import Image
 
 from pixelkasten.commands.caption import caption
+from pixelkasten.commands.propose import propose
+from pixelkasten.configuration import ProposeOptions
 
 TEST_MODEL = "gemma4:e4b"
 TEST_VIDEO_FRAMES = 5
@@ -115,6 +117,24 @@ class TestCaptionImage:
         # Empty model output is treated as failure
         assert result is None
         assert "empty caption" in capsys.readouterr().err
+
+    @patch("pixelkasten.tools.ollama.chat")
+    def test_keeps_an_album_proposed_while_the_model_runs(self, mock_chat, tmp_path):
+        sidecar = {"dates": [], "geo": None, "album": None, "group_id": "g"}
+        lib = _make_image_library(tmp_path, sidecar=sidecar)
+        photo = os.path.join(lib, "photo.jpg")
+
+        # The model needs several seconds, so another command can change the record meanwhile
+        def propose_and_answer(*args, **kwargs) -> str:
+            propose([photo], lib, ProposeOptions(album="Trip"))
+            return "A red square."
+
+        mock_chat.side_effect = propose_and_answer
+        _run_caption(photo)
+
+        # The record has the new caption, and it still has the album
+        assert _read_sidecar(lib, "photo.jpg")["caption"] == "A red square."
+        assert _read_sidecar(lib, "photo.jpg")["proposed_album"] == "Trip"
 
 
 class TestCaptionVideo:

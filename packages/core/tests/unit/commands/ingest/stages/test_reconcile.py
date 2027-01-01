@@ -137,6 +137,24 @@ class TestReconcile:
 
     @patch("pixelkasten.commands.ingest.stages.reconcile.read_metadata")
     @patch("pixelkasten.commands.ingest.stages.reconcile.read_sidecar")
+    def test_uses_sidecar_date_when_disk_date_does_not_exist(self, mock_sidecar, mock_metadata):
+        mock_sidecar.return_value = {"timestamp": "1672574400", "geo": None}
+        mock_metadata.return_value = {
+            "/tmp/image.jpg": {"EXIF:DateTimeOriginal": "0000:00:00 00:00:00"},
+        }
+
+        manifest = [_entry("/tmp/image.jpg", "/tmp/image.json")]
+        reconcile(manifest, make_options())
+        assert manifest[0].metadata is not None
+
+        # The sidecar date is the only date, because the date on disk is not a real one
+        assert manifest[0].metadata.dates == ["2023-01-01T12:00:00"]
+
+        # The copy gets the sidecar date too
+        assert len(manifest[0].metadata.write_tags) == 1
+
+    @patch("pixelkasten.commands.ingest.stages.reconcile.read_metadata")
+    @patch("pixelkasten.commands.ingest.stages.reconcile.read_sidecar")
     def test_queues_geo_write_when_missing_from_disk(self, mock_sidecar, mock_metadata):
         mock_metadata.return_value = {"/tmp/image.jpg": {}}
         mock_sidecar.return_value = {

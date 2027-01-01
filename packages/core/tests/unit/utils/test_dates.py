@@ -1,7 +1,7 @@
 """
 Tests for the dates module — ported from packages/core/test/core/datetime.test.js.
 
-Covers normalize_disk_date (24 tests) and parse_photo_taken_time (13 tests).
+Covers normalize_disk_date and parse_photo_taken_time.
 """
 
 import pytest
@@ -69,6 +69,10 @@ class TestNormalizeDiskDate:
 
     def test_returns_none_for_missing_date_components(self):
         assert normalize_disk_date("2023:05 14:30:00") is None
+
+    @pytest.mark.parametrize("date", ["0000:00:00 00:00:00", "2024:13:45 10:00:00"])
+    def test_returns_none_for_a_date_that_does_not_exist(self, date):
+        assert normalize_disk_date(date) is None
 
     def test_returns_none_for_boolean(self):
         assert normalize_disk_date(True) is None  # pyright: ignore[reportArgumentType]

@@ -24,7 +24,8 @@ def normalize_disk_date(date: str | None) -> str | None:
     Strips timezone offsets to preserve wall-clock time. Strips subsecond
     precision. Accepts flexible date separators (: - /).
 
-    Returns None for non-string, None, empty, or unparseable input.
+    Returns None for non-string, None, empty, or unparseable input, and for
+    a date that does not exist.
     """
     if not isinstance(date, str):
         return None
@@ -34,7 +35,15 @@ def normalize_disk_date(date: str | None) -> str | None:
         return None
 
     y, mo, d, h, mi, s = m.groups()
-    return f"{y}-{mo}-{d}T{h}:{mi}:{s}"
+    iso_date = f"{y}-{mo}-{d}T{h}:{mi}:{s}"
+
+    # Some cameras write a date that does not exist, such as 0000:00:00 00:00:00
+    try:
+        datetime.fromisoformat(iso_date)
+    except ValueError:
+        return None
+
+    return iso_date
 
 
 def parse_photo_taken_time(timestamp: str | int) -> dict:
